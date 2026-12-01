@@ -1,14 +1,14 @@
 {
   "schema": "LunarOwnedNativeRecipe0",
-  "title": "Vay (USA), Sega CD BIOS US 1.10",
+  "title": "Lunar: Eternal Blue (USA), Sega CD BIOS US 1.10",
   "inputs": {
     "bios_sha256": "807384678ef259494d943eddb6954dfc7069693d0dde0c424e2028488d88e81a",
-    "disc_track01_sha256": "b16eb98f5e7ff86567435ed8599d297e9b8ca09c63b70c51b8c11af0da90c288"
+    "disc_track01_sha256": "f98a546e856c8c4e8290acd5b5d173cceeed3e71b8d494ea91f8e15fc137a9b1"
   },
   "notes": [
     "Frames are NTSC video frames; deadlines are Sub-CPU clocks (12.5 MHz, ~208,333 per frame).",
     "Pad masks: Up 01 Down 02 Left 04 Right 08 B 10 C 20 A 40 Start 80.",
-    "backup kinds: fill (byte) | file (DEV ONLY, path relative to LunarRecomp, checked by sha256) | profile (backup-ram.bin of an earlier profile).",
+    "backup kinds: blank (BIOS-formatted empty, release-safe) | fill (byte) | file (DEV ONLY, path relative to the repo, checked by sha256) | profile (backup-ram.bin of an earlier profile).",
     "Release recipes must not depend on 'file' backups: replace them with a BIOS-format profile + scripted New Game."
   ],
   "capture_profiles": [
@@ -55,38 +55,23 @@
     },
     {
       "id": "boot-unformatted",
-      "comment": "BIOS, license, logo (TITLE.TSK), opening movie, title (TITLE2.TSK), Start -> 'not formatted' -> BIOS CD player",
-      "subclock_deadline": 2100000000,
+      "comment": "Unformatted backup RAM: BIOS, license, WORKING DESIGNS, then the game's 'BACKUP RAM IS NOT FORMATTED! PRESS ANY KEY' screen (probe boot2, ~f1700 on), then a key",
+      "subclock_deadline": 650000000,
       "backup": {
         "kind": "fill",
         "value": 255
       },
-      "snapshot_frames": "range:300:9900:300",
-      "pads": "8400:10:0x80"
+      "snapshot_frames": "range:600:3000:100",
+      "pads": "2600:10:0x80"
     },
     {
-      "id": "dev-newgame",
-      "comment": "DEV: jgenesis save; title -> file menu -> New Game -> prologue movie",
-      "subclock_deadline": 2500000000,
+      "id": "boot-blank",
+      "comment": "Release-safe: BIOS-formatted empty backup RAM, no buttons: BIOS, license, WORKING DESIGNS (~f1500), Blue Star + logo (~f2000), opening story scroll (f2400-6000+) (probe boot3)",
+      "subclock_deadline": 1300000000,
       "backup": {
-        "kind": "file",
-        "path": "work/bram/jgenesis-lorath.bram",
-        "sha256": "637a604b52d7003c2c4449b6c4626e77cda40d83160bb5d045c3b58054161047"
+        "kind": "blank"
       },
-      "snapshot_frames": "range:8100:11880:60",
-      "pads": "8160:10:0x80,8400:10:0x80"
-    },
-    {
-      "id": "dev-continue-field",
-      "comment": "DEV: jgenesis save; Continue LORATH, walk the world map, random battle, attack",
-      "subclock_deadline": 2500000000,
-      "backup": {
-        "kind": "file",
-        "path": "work/bram/jgenesis-lorath.bram",
-        "sha256": "637a604b52d7003c2c4449b6c4626e77cda40d83160bb5d045c3b58054161047"
-      },
-      "snapshot_frames": "range:8100:11880:60",
-      "pads": "8160:10:0x80,8300:6:0x02,8400:10:0x80,10000:60:0x08,10200:60:0x02,10400:60:0x04,10600:60:0x01,11000:8:0x40,11300:8:0x10"
+      "snapshot_frames": "range:300:6000:100"
     }
   ],
   "images": []

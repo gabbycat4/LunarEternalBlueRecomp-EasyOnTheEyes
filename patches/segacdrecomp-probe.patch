@@ -1,5 +1,5 @@
 diff --git a/tests/segacd/bios_dual_probe.c b/tests/segacd/bios_dual_probe.c
-index 3414d22..b728e8b 100644
+index 3414d22..6d36548 100644
 --- a/tests/segacd/bios_dual_probe.c
 +++ b/tests/segacd/bios_dual_probe.c
 @@ -70,6 +70,7 @@ static int export_floor_pc_roots,pc_roots_error;
@@ -81,3 +81,10 @@ index 3414d22..b728e8b 100644
          /* Match only a successfully retired Main instruction in this outer
           * scheduler step. Capture before any subsequent owner can execute. */
          if(main_pc_capture_enabled&&!main_pc_capture_matched&&status==M68K_STEP_OK&&
+@@ -922,5 +952,6 @@ int main(int argc,char**argv)
+     uint64_t service_done=0,service_declined=0;
+     segacd_bios_services_stats(&service_done,&service_declined);
+     printf("BIOS table services completed=%llu declined=%llu\n",(unsigned long long)service_done,(unsigned long long)service_declined);
++    printf("Main 2M Word RAM accesses dropped (not owned)=%llu\n",segacd_main_word_ram_drops);   /* LunarRecomp wordram2m patch */
+     return capture_ok && !capture_error && roots_ok && !pc_roots_error && vector_changes_ok && !sub_vector_capture_error && status==M68K_STEP_OK && coordinator.device_time>=deadline?0:3;
+ }

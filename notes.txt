@@ -75,3 +75,115 @@ Converted (Dec 1, user ran disc_image.py): work/lunar.sgcd 584,841,456 B
   variant images calmdash/encounters, MAINPRG names), tools/lunar_recipe.json (profiles,
   dev-* jgenesis save), tools/lunar_extract.py (IP/SP offsets), launcher GAME block,
   packaging desktop/icon, make_appimage names, CMake VERSION 0.2.0 -> 0.0.1.
+
+## Phase 2 start (Dec 1) -- disc inventory (work/inventory/files.tsv, work/extract/)
+tools/lunar_extract.py: generic header read was already right (IP ptr at $30, SP at $40);
+  now skips .PCM by default (was Vay's .AF). Works on the single .bin directly.
+  -> 207 files (28 MB) + IP.bin (1,536) + SP.bin (30,720). Scratch scripts: ~/scratch on the VM.
+ISO9660 volume LUNAR2, 199,191 blocks, FLAT root, 437 files:
+  .PCM 230 files 379.4 MB  voice/music streams (RP###.PCM, up to 14 MB)
+  .GRP 80 / 13.3 MB, .ABK 64 / 10.8 MB (header "ABLK", opening anim L2OPEN*), .CUT 30 / 1.2 MB
+  (cutscene pictures), .DAT 19 (RES00-08 ~30 KB, CMB00-09 ~220 KB), .TXT 4 (CPY/ABS/BIB,
+  CUT_INFO.TXT = cutscene script: ABK/CUT + PCM per scene), .BIN 9, .COM 1.
+NO COMPRESSION seen on the code files (plain 68000 from byte 0) -> no LZSS step like Vay.
+CODE (68000 pattern scan + absolute-address pages + who names whom):
+  IP.bin       1.5 KB  Main boot (refs $A1xxxx, $20xxxx).
+  SP.bin      30 KB    Sub program "MAIN_______". Loads ASTART.BIN + BSTART.BIN by name,
+                       then jmp $00010000.
+  ASTART.BIN 127 KB    SUB CPU GAME PROGRAM at PRG RAM $10000 (bra.w table at its start;
+                       abs refs $1xxxx-$8xxxx = PRG RAM). Names every other file: C00A.BIN,
+                       L2DEMO.BIN, IDATA.BIN, M62C.COM, MAINMUS.BIN, PCMDRV.BIN, M00.GRP,
+                       CMB00-09.DAT, RES00-09.DAT (RES09 not on disc).
+                       => unlike Vay, the game logic runs on the SUB CPU (Main = display side).
+  BSTART.BIN  15 KB    MAIN CPU program: copies Word RAM $200000 -> $FF0000 ($59F+1 longs);
+                       refs VDP $C0, Main RAM $FF, Word RAM $20-$22, gate array $A1.
+  L2DEMO.BIN  18 KB    cutscene/anime player, Sub side (refs PRG RAM $3xxxx, Word RAM $23,
+                       VDP $C0?). Identical copy inside C00A.BIN at +$10.
+  C00A.BIN    94 KB    container: offsets $10 / $46B4 / $46D8 / $16DE4 = L2DEMO code + data.
+                       Names MSTART2/MANT00/MANT00A.BIN, C00A.ABK (none on disc: leftovers).
+  SUBMUS.BIN 4.8 KB, PCMDRV.BIN 4.1 KB  Sub-side sound/PCM drivers (refs $FFxxxx = PCM chip).
+                       SUBMUS not named by ASTART (check who loads it).
+  MAINMUS.BIN 662 B    Main-side, refs $A0xxxx = loads the Z80.
+  M62C.COM   1.8 KB    Z80 sound driver (F3 C3 = di; jp).
+  DEBUG.BIN  4.5 KB    code (Sub-side addresses $1xxxx), not named by ASTART -> probably unused.
+  IDATA.BIN 126 KB     data with many PRG-RAM pointers (0 RTS in the first 64 KB): tables/scripts.
+Coverage implication: code = IP, SP, ASTART, BSTART, L2DEMO(/C00A), SUBMUS, PCMDRV, MAINMUS,
+  M62C (+ BIOS). Mostly SUB CPU RAM code -> the recipe needs Sub PRG-RAM module images (Vay's
+  were mostly Main RAM). Next: confirm with the first probe boot (which programs run where).
+
+## First probe boot (Dec 1): bash tools/lunar_probe.sh boot1
+Interpreted run: BIOS logo -> disc boots by itself -> Sega license screen (IP, with Sonic) up to
+  frame 1500, then STOP: native dual-program probe status=5 = M68K_STEP_NO_WAIT_HANDLER.
+  Main $FF01B4 (BSTART, resident at $FF0000): move.b #1,$FF3A5B; clr.b $229F20; clr.b $229F21;
+  clr.b $FF3A5B; rts -> writes Word RAM while memory_mode=02 (2M, DMNA set, RET clear = Sub
+  owns it). Sub meanwhile in SP $6A78: move.w #5000,d0; dbra d0,* + jsr $5F22 (CD BIOS) retry
+  loop = disc load, keeps Word RAM for long. Engine segacd.c word_address() answers WAIT for the
+  Main side; coordinator bus_wait runs the Sub up to wait_limit 100000 steps, then gives up.
+Hardware/BlastEm: 2M Word RAM is inaccessible to the non-owner, no stall (BlastEm early code:
+  reads 0, writes ignored). DECIDED (gabbycat4): drop it.
+  -> patches/segacdrecomp-wordram2m.patch (segacd.c/.h): Main CPU, 2M mode, not owned ->
+     read 0 / write dropped, counted in global segacd_main_word_ram_drops (outside the machine
+     struct, save states unaffected). Direct-pointer regions unchanged (still need ownership).
+     Applied by tools/lunar_engine_patches.sh (savestate, wordram2m, probe).
+boot2 (with the wordram2m patch, no BRAM image): NO STOP in 3100 frames; reaches the game's
+  "BACKUP RAM IS NOT FORMATTED! ... PRESS ANY KEY" screen (probe default BRAM = unformatted).
+boot3: env BRAM=work/bram/blank.brm DEADLINE=1300000000 SNAPS=100..6000 (lunar_probe.sh now
+  takes BRAM=; work/bram/blank.brm from tools/segacd_blank_bram.py, SHA 4390aad9...).
+  NO STOP in 6000 frames: license -> WORKING DESIGNS Presents (~f1500-1800) -> Blue Star /
+  LUNAR ETERNAL BLUE logo (~f2000) -> opening story text scroll (f2400-6000+).
+  media sectors 2677, media_error 0. Main 2M Word RAM drops = 4 in 6000 frames (loads only).
+  WATCH: some story-scroll snapshots show doubled/overlapping text lines; maybe a mid-update
+  snapshot, maybe real. Compare with jgenesis once native (don't assume).
+  probe patch: now prints "Main 2M Word RAM accesses dropped (not owned)=N" at the end.
+
+## Phase 2: generator + recipe for Lunar (Dec 1)
+Load addresses MEASURED in boot3 snapshots (file bytes found in RAM):
+  SP -> Sub $6000 (whole, f800+); IP -> Main $FF0000 (f800-1200);
+  ASTART -> Sub $10000, resident all run (only ~105 scattered bytes change = variables);
+  BSTART -> Word RAM $200000 (f1300, its copy loop runs there) then Main $FF0000 (resident);
+  MAINMUS -> Main $FF4200; M62C.COM -> Z80 RAM $0000; L2DEMO -> Sub $30000 (f1900+);
+  IDATA -> Word RAM $200000 (f1600-1800, data); SUBMUS/PCMDRV/DEBUG not loaded by f6000.
+tools/lunar_generate.py: TRACK01 = the single .bin, sha_track01() hashes only the first
+  199,641 sectors; SP offset/size from the boot header; static images = BIOS, boot_main
+  ($200-$7FFF @FF0000), boot_sub (SP @6000), lunar_astart @Sub 10000, lunar_l2demo @Sub 30000,
+  lunar_bstart_word @200000, lunar_bstart @FF0000, lunar_mainmus @FF4200 (all every-word).
+  Removed Vay's TSK/LZSS unpack and the calm-dash/encounter variant images. SUB regions:
+  prg_bios / prg_sp 6000-D800 / prg_low D800-10000 / prg_game 10000-30000 / prg_high 30000+.
+  New backup kind "blank" (segacd_blank_bram.blank(), release-safe).
+tools/lunar_recipe.json: Lunar title + track01 SHA f98a546e...; profiles z80-prestart,
+  boot-early, bios-panel (BIOS, unchanged), boot-unformatted (fill FF, key at f2600),
+  boot-blank (blank BRAM, no pads, to f6000). Vay dev-* profiles removed.
+Dry check on the VM: check_inputs OK, static_images OK (sizes above).
+Capture phase (Dec 1): all 5 profiles ran to their deadlines, no stop. analyze: Main code in
+  BIOS, Word RAM $200000-72 (BSTART copy loop), FF0000-01EC (IP), FF0240..(BSTART), FF4200
+  (MAINMUS), FF6500-654C, FF8000-8E46; Sub: BIOS, SP, $EE00-F67E, ASTART spans, $30000-32964
+  (L2DEMO), Sub Word RAM $864B2/$8A1D0 (bios-panel/boot-unformatted only, BIOS side).
+  Sources found (snapshot bytes vs disc files): Sub $EE00 = PCMDRV.BIN (4228 B, 2 var bytes);
+  Main $FF8000 = L2DEMO.BIN[$3078:] (5676 B exact) = Main half of the cutscene player, ALSO
+  inside M1A.GRP (+197134) and M20.GRP (+105570) -> .GRP files carry Main code (scene/area
+  programs?) = per-area code risk, coverage by play; Main $FF6500 = IDATA.BIN[$A56A:$AD12]
+  (IDATA = container, table of offsets at its start).
+  -> static images added: lunar_pcmdrv @Sub EE00, lunar_l2demo_main @FF8000,
+     lunar_idata_ff6500 @FF6500.
+
+## First native run (Dec 1): work/measure/native1.txt
+generate: 177 catalogs, 0 failed (pcs 233,875: static 232,297, dynamic 1,497). build OK
+  (build/native/runtime/LunarRecomp, 50 MB). Run from blank BRAM, --headless --mute --frames 6000:
+  1,812 frames NATIVE (nativeMain 21.2M, nativeSub 28.2M, nativeZ80 10.2M, floor 0), audioFaults 0,
+  then "Native execution stopped result=1 cpu=0 main=200000 sub=030082" (MISS).
+  Note: lunar.brm after the run = e64bee1f... (not the blank 4390aad9...): the game writes backup
+  RAM during the opening (check what, later).
+Cause: Word RAM at ~f1900 = L2DEMO.BIN[$3000:] = a 120-byte Main LOADER (runs at $200000-$200072,
+  probe epoch 16) + the program it copies to $FF8000:
+  move.l $FD08.w,$FFA000; move.l a7,$FFA004; ...; lea +$1E(pc),a0; lea +d(pc),a1; ...;
+  lea $FF8000,a1; copy longs; jmp $FF8000.
+Fix: lunar_generate.py main_loader_rows(): scans every .BIN/.GRP on the disc for the loader
+  signature 23F8FD0800FFA00023CF00FFA004, reads the copy range from its own lea, emits
+  loader+program @Word RAM $200000 and program @$FF8000 (every-word), deduped by hash.
+  Result: 4 files (L2DEMO, C00A, M1A.GRP, M20.GRP) hold ONE identical block -> 2 images
+  (lunar_ldr_c00a_word 5,796 B, lunar_ldr_c00a_ff8000 5,676 B). Replaces lunar_l2demo_main.
+native2 (Dec 1, with the loader images): 6000 frames ALL NATIVE, no stop (nativeMain 64.3M,
+  nativeSub 94.7M, nativeZ80 35.8M, floor 0/0), audioFaults 0, no underflow/overflow.
+  FM/PSG "Audio events" = 26,272 in both native1 (1812 f) and native2 (6000 f): no FM/PSG
+  writes after ~f1800 -> opening music/voice is PCM streaming (RP200.PCM per CUT_INFO), not
+  counted in that line. Needs a listening check vs jgenesis.

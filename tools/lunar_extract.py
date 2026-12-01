@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Extract Vay (USA) ISO9660 files from the raw Track 01 .bin (MODE1/2352).
+"""Extract Lunar: Eternal Blue (USA) ISO9660 files from the raw data track (MODE1/2352). The single-file
+.bin works too: track 1 is its first 199,641 sectors and the ISO only points inside it.
 Owned-input tool: output stays local (work/), never commit it.
-usage: lunar_extract.py TRACK01.bin OUTDIR [--all]   (default skips the big .AF cutscene streams)
+usage: lunar_extract.py TRACK01.bin OUTDIR [--all]   (default skips the 379 MB of .PCM voice/music streams)
 Also writes IP.bin / SP.bin from the boot header and a manifest.tsv."""
 import struct, sys, os, hashlib
 src, out = sys.argv[1], sys.argv[2]
@@ -24,7 +25,7 @@ while i < len(data):
     r = data[i:i+l]; n = r[33:33+r[32]].decode()
     if n not in ("\x00", "\x01"):
         n = n.split(";")[0]; el, es = struct.unpack("<I", r[2:6])[0], struct.unpack("<I", r[10:14])[0]
-        if take_all or not n.endswith(".AF"):
+        if take_all or not n.endswith(".PCM"):
             b = rd(el, es); open(os.path.join(out, n), "wb").write(b)
             man.append(f"{n}\t{el}\t{es}\t{hashlib.sha256(b).hexdigest()}")
     i += l

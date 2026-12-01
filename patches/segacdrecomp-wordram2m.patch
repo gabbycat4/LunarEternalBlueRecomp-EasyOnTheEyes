@@ -1,0 +1,70 @@
+diff --git a/runner/cd/segacd.c b/runner/cd/segacd.c
+index 1a08066..e981056 100644
+--- a/runner/cd/segacd.c
++++ b/runner/cd/segacd.c
+@@ -234,6 +234,21 @@ static SegaCDResult word_address(const SegaCD *s, SegaCDCpu cpu,
+     return SEGACD_OK;
+ }
+ 
++/* LunarRecomp patch (patches/segacdrecomp-wordram2m.patch): in 2M mode the Main CPU's
++ * access to Word RAM it does not own does NOT stall on hardware: the write is lost and a
++ * read returns 0 (BlastEm does the same). Lunar's Main program clears two Word RAM bytes
++ * ($229F20/21) while the Sub program owns Word RAM for a disc load; the engine's WAIT
++ * model stalled the Main CPU until the wait limit and stopped. Only the Main side in 2M
++ * mode changes; direct-pointer regions still require ownership. */
++unsigned long long segacd_main_word_ram_drops;
++static int main_word_not_owned(const SegaCD *s, SegaCDCpu cpu, SegaCDResult r)
++{
++    if (r != SEGACD_WAIT || cpu != SEGACD_MAIN || (s->memory_mode & MODE_1M)) return 0;
++    ++segacd_main_word_ram_drops;
++    return 1;
++}
++
++
+ static unsigned font_word(const SegaCD *s, unsigned offset)
+ {
+     unsigned out = 0, shift = 12 - ((offset - 0x50) / 2) * 4;
+@@ -391,6 +406,7 @@ SegaCDResult segacd_read8(SegaCD *s, SegaCDCpu cpu, uint32_t a, uint8_t *v)
+     }
+     uint32_t offset; int dot;
+     SegaCDResult result = word_address(s, cpu, a, &offset, &dot);
++    if (main_word_not_owned(s, cpu, result)) { *v = 0; return SEGACD_OK; }
+     if (result != SEGACD_OK) return result;
+     *v = dot ? (s->word[offset] >> (dot == 1 ? 4 : 0)) & 15 : s->word[offset];
+     return SEGACD_OK;
+@@ -435,6 +451,7 @@ SegaCDResult segacd_read16(SegaCD *s, SegaCDCpu cpu, uint32_t a, uint16_t *v)
+     }
+     uint32_t offset;int dot;
+     SegaCDResult result=word_address(s,cpu,a,&offset,&dot);
++    if(main_word_not_owned(s,cpu,result)){*v=0;return SEGACD_OK;}
+     if(result!=SEGACD_OK)return result;
+     if(dot) {
+         unsigned packed=s->word[offset];
+@@ -591,6 +608,7 @@ SegaCDResult segacd_write8(SegaCD *s, SegaCDCpu cpu, uint32_t a, uint8_t v)
+     }
+     uint32_t offset; int dot;
+     SegaCDResult result = word_address(s, cpu, a, &offset, &dot);
++    if (main_word_not_owned(s, cpu, result)) return SEGACD_OK;
+     if (result != SEGACD_OK) return result;
+     /* Hardware p54: CPU pixel priority belongs to the unpacked dot aperture.
+      * Direct 1M RAM writes remain ordinary RAM accesses. */
+@@ -647,6 +665,7 @@ SegaCDResult segacd_write16(SegaCD *s, SegaCDCpu cpu, uint32_t a, uint16_t v)
+     }
+     uint32_t offset;int dot;
+     SegaCDResult result=word_address(s,cpu,a,&offset,&dot);
++    if(main_word_not_owned(s,cpu,result))return SEGACD_OK;
+     if(result!=SEGACD_OK)return result;
+     if(dot) {
+         unsigned mode=(s->memory_mode>>3)&3u,old=s->word[offset];
+diff --git a/runner/cd/segacd.h b/runner/cd/segacd.h
+index 75d16a9..1fc2c04 100644
+--- a/runner/cd/segacd.h
++++ b/runner/cd/segacd.h
+@@ -112,4 +112,7 @@ const uint8_t *segacd_code_span(const SegaCD *,SegaCDCpu,uint32_t,size_t);
+ SegaCDResult segacd_write8(SegaCD *cd, SegaCDCpu cpu, uint32_t addr, uint8_t value);
+ SegaCDResult segacd_write16(SegaCD *cd, SegaCDCpu cpu, uint32_t addr, uint16_t value);
+ 
++/* LunarRecomp patch: Main CPU 2M Word RAM accesses dropped because Sub owned it. */
++extern unsigned long long segacd_main_word_ram_drops;
++
+ #endif

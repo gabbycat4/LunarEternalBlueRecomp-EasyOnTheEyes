@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vay (Sega CD) native-catalog pipeline, phase by phase.
+"""Lunar: Eternal Blue (Sega CD) native-catalog pipeline, phase by phase.
 
   capture  run every capture profile in tools/lunar_recipe.json through the diagnostic probe
            (original code, interpreted) with executed-PC export -> work/gen/captures/<id>/
@@ -25,7 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RECIPE = ROOT / "tools" / "lunar_recipe.json"
 BIOS = ROOT / "Sega CD (U) - Model 1 v1.10 (1992).bin"
-TRACK01 = ROOT / "Vay (USA)" / "Vay (USA) (Track 01).bin"
+TRACK01 = ROOT / "Lunar Eternal Blue.bin"   # single-file rip: track 1 = its first TRACK01_SECTORS sectors
+TRACK01_SECTORS = 199_641                    # notes.txt Phase 0 (cue INDEX 01 of track 2 = 44:21:66)
 DISC = ROOT / "work" / "lunar.sgcd"
 GEN = ROOT / "work" / "gen"
 FRAME_CLOCKS = 12_500_000 * 262 * 3420 / 53_693_175   # sub clocks per video frame
@@ -36,6 +37,18 @@ def sha_file(path: Path) -> str:
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
+    return h.hexdigest()
+
+
+def sha_track01() -> str:
+    """SHA-256 of the raw data track only (the .bin also holds the two audio tracks)."""
+    h = hashlib.sha256(); left = TRACK01_SECTORS * 2352
+    with TRACK01.open("rb") as f:
+        while left:
+            chunk = f.read(min(left, 1 << 20))
+            if not chunk:
+                die(f"{TRACK01} is shorter than its data track")
+            h.update(chunk); left -= len(chunk)
     return h.hexdigest()
 
 
@@ -54,8 +67,8 @@ def load_recipe() -> dict:
 def check_inputs(r: dict) -> None:
     if sha_file(BIOS) != r["inputs"]["bios_sha256"]:
         die(f"BIOS is not the qualified US Model 1 v1.10: {BIOS}")
-    if sha_file(TRACK01) != r["inputs"]["disc_track01_sha256"]:
-        die(f"Vay data track does not match the qualified dump: {TRACK01}")
+    if sha_track01() != r["inputs"]["disc_track01_sha256"]:
+        die(f"Lunar data track does not match the qualified dump: {TRACK01}")
     if not DISC.is_file():
         die("work/lunar.sgcd missing (convert with the engine's tools/segacd/disc_image.py)")
 
@@ -81,6 +94,10 @@ def frames(spec) -> str:
 
 def backup_bytes(seed: dict, captures: Path) -> bytes:
     kind = seed.get("kind")
+    if kind == "blank":   # BIOS-formatted empty backup RAM (release-safe; tools/segacd_blank_bram.py)
+        sys.path.insert(0, str(ROOT / "tools"))
+        import segacd_blank_bram
+        return segacd_blank_bram.blank()
     if kind == "fill":
         return bytes([int(seed.get("value", 255))]) * 8192
     if kind == "file":
@@ -144,8 +161,9 @@ MAIN_REGIONS = [(0x000000, 0x020000, "BIOS ROM"), (0x020000, 0x040000, "PRG-RAM 
                 (0x200000, 0x240000, "Word RAM"), (0xFF0000, 0xFF0200, "RAM boot/IP"),
                 (0xFF0200, 0xFFEC00, "RAM MAINPRG"), (0xFFEC00, 0xFFFD00, "RAM high"),
                 (0xFFFD00, 0x1000000, "RAM BIOS vectors")]
-SUB_REGIONS = [(0x000000, 0x006000, "Sub BIOS"), (0x006000, 0x008800, "SP (kept)"),
-               (0x008800, 0x00D000, "SP tail / buffers"), (0x00D000, 0x080000, "PRG RAM high"),
+SUB_REGIONS = [(0x000000, 0x006000, "Sub BIOS"), (0x006000, 0x00D800, "SP"),
+               (0x00D800, 0x010000, "PRG low buffers"), (0x010000, 0x030000, "ASTART (game)"),
+               (0x030000, 0x080000, "PRG RAM high (L2DEMO $30000)"),
                (0x080000, 0x0E0000, "Word RAM (sub)"), (0x0E0000, 0x1000000, "other")]
 
 
@@ -206,9 +224,11 @@ EVERY_WORD = "every-word"
 MAIN_DYNAMIC = [(0xFF0000, 0xFF0200, "ram_boot"), (0xFF0200, 0xFFEC00, "ram_mainprg"),
                 (0xFFEC00, 0xFFFD00, "ram_high"), (0xFFFD00, 0x1000000, "ram_vectors"),
                 (0x200000, 0x240000, "word")]
-SUB_DYNAMIC = [(0x000000, 0x006000, "prg_bios"), (0x006000, 0x008800, "prg_sp"),
-               (0x008800, 0x00D000, "prg_sptail"), (0x00D000, 0x020000, "prg_ext"),
-               (0x020000, 0x080000, "prg_high")]
+# Lunar Sub PRG RAM (measured boot3): SP $6000-$D7FF, ASTART $10000-$2F051 (resident game
+# program), L2DEMO $30000 (cutscene player). Names only label the generated images.
+SUB_DYNAMIC = [(0x000000, 0x006000, "prg_bios"), (0x006000, 0x00D800, "prg_sp"),
+               (0x00D800, 0x010000, "prg_low"), (0x010000, 0x030000, "prg_game"),
+               (0x030000, 0x080000, "prg_high")]
 
 
 def sysarea() -> bytes:
@@ -240,72 +260,84 @@ def iso_file(name: str) -> bytes:
     die(f"{name} not on disc")
 
 
-def unpack_tsk(name: str) -> bytes:
-    sys.path.insert(0, str(ROOT / "tools"))
-    import lunar_lzss
-    data = iso_file(name)
-    if not lunar_lzss.is_packed(data):
-        die(f"{name} is not LZSS-packed as expected")
-    return lunar_lzss.unpack(data)
-
-
 def static_images(bios: bytes) -> list[dict]:
+    """Lunar's code files at the addresses measured in the boot3 probe snapshots (notes.txt)."""
+    import struct
     sa = sysarea()
+    sp_off, sp_size = struct.unpack(">II", sa[0x40:0x48])   # boot header: SP $800 / $7800
     rows = [("MAIN", "segacd_bios", 0x000000, bios, "qualified BIOS ROM"),
-            ("MAIN", "segacd_boot_main", 0xFF0000, sa[0x200:0x8000], "disc system area $200-$7FFF (BIOS loads to $FF0000)"),
-            ("SUB", "segacd_boot_sub", 0x006000, sa[0x1000:0x8000], "disc system area SP $1000-$7FFF (BIOS loads to $6000)"),
-            ("MAIN", "lunar_mainprg", 0xFF0200, iso_file("MAINPRG.TSK"), "MAINPRG.TSK, resident Main program"),
-            ("MAIN", "lunar_title", 0x200000, unpack_tsk("TITLE.TSK"), "TITLE.TSK unpacked, Word RAM 2M"),
-            ("MAIN", "lunar_title2", 0x200000, unpack_tsk("TITLE2.TSK"), "TITLE2.TSK unpacked, Word RAM 2M")]
+            ("MAIN", "segacd_boot_main", 0xFF0000, sa[0x200:0x8000], "disc system area $200-$7FFF (BIOS loads IP to $FF0000)"),
+            ("SUB", "segacd_boot_sub", 0x006000, sa[sp_off:sp_off + sp_size], f"SP (disc ${sp_off:X}, ${sp_size:X} bytes; BIOS loads to $6000)"),
+            ("SUB", "lunar_astart", 0x010000, iso_file("ASTART.BIN"), "ASTART.BIN, resident Sub game program (SP jmp $10000)"),
+            ("SUB", "lunar_l2demo", 0x030000, iso_file("L2DEMO.BIN"), "L2DEMO.BIN, Sub cutscene/anime player"),
+            ("MAIN", "lunar_bstart_word", 0x200000, iso_file("BSTART.BIN"), "BSTART.BIN in Word RAM 2M (its copy loop runs there)"),
+            ("MAIN", "lunar_bstart", 0xFF0000, iso_file("BSTART.BIN"), "BSTART.BIN copied to Main RAM $FF0000 (resident Main program)"),
+            ("MAIN", "lunar_mainmus", 0xFF4200, iso_file("MAINMUS.BIN"), "MAINMUS.BIN, Main-side sound/Z80 loader"),
+            ("SUB", "lunar_pcmdrv", 0x00EE00, iso_file("PCMDRV.BIN"), "PCMDRV.BIN, Sub PCM driver (measured at $EE00)"),
+            ("MAIN", "lunar_idata_ff6500", 0xFF6500, iso_file("IDATA.BIN")[0xA56A:0xAD12], "IDATA.BIN entry $A56A-$AD12 (container table entry 4), copied to $FF6500")]
+    rows += main_loader_rows()
     out = []
     for cpu, prefix, base, data, why in rows:
         if len(data) & 1:
             data = data[:-1]
         out.append({"cpu": cpu, "prefix": prefix, "base": base, "data": data, "roots": EVERY_WORD,
                     "source": why})
-    out.append(calm_dash_image(iso_file("MAINPRG.TSK")))
-    out += encounter_images(iso_file("MAINPRG.TSK"))
     return out
 
 
-# Calmer dash (game/lunar_mods.c, Easy on the Eyes): MAINPRG's dash-step start at $FF391A sets
-# 4 frames x 4 px (move.w #4,$EA12.w / move.l #$4000,$F306.w / move.l #$40000,$F30A.w; rts).
-# The mod writes 8 frames x 2 px into RAM between frames; a step is still 16 px, so the grid
-# holds. This image gives the strict runner native code for the three patched instructions.
-CALM_DASH_BASE = 0xFF391A
-CALM_DASH_ORIG = bytes.fromhex("31FC0004EA12" "21FC00004000F306" "21FC00040000F30A" "4E75")
-CALM_DASH_NEW  = bytes.fromhex("31FC0008EA12" "21FC00002000F306" "21FC00020000F30A" "4E75")
+# Main-program blocks on the disc (measured Dec 1, native1 MISS at $200000 ~frame 1812): a 120-byte
+# loader that runs in Word RAM $200000 and copies the program behind it to Main RAM $FF8000:
+#   move.l $FD08.w,$FFA000; move.l a7,$FFA004; ... lea +$1E(pc),a0 [41FA 001E]; lea +d(pc),a1
+#   [43FA dddd]; suba.l a0,a1; ... lea $FF8000,a1; copy longs; jmp $FF8000.
+# Found in L2DEMO.BIN +$3000 (cutscene player), C00A.BIN, M1A.GRP, M20.GRP. Scanned in every
+# .BIN/.GRP file so per-scene copies are covered without playing to them; equal blocks deduped.
+MAIN_LOADER_SIG = bytes.fromhex("23f8fd0800ffa00023cf00ffa004")
+MAIN_LOADER_LEN = 0x78
 
 
-# Random encounters (game/lunar_mods.c): after each battle MAINPRG refills the step countdown
-# $FF93F8 = base + random at $FF932C: move.w d0,$00FF93F8 (33C0 00FF 93F8). Like the published
-# "Vay: Battle rate reduction" hack (insane, 2022) the mod writes lsl.w #n,d0 + move.w d0,$93F8.w
-# (same 6 bytes) so the refill is x2 / x4 / x8. Native code for those instructions:
-ENCOUNTER_AT = 0xFF932C
-ENCOUNTER_ORIG = bytes.fromhex("33C000FF93F8")
-
-
-def encounter_images(mainprg: bytes) -> list[dict]:
-    off = ENCOUNTER_AT - 0xFF0200
-    if mainprg[off:off + 6] != ENCOUNTER_ORIG:
-        die("MAINPRG.TSK encounter refill at $FF932C is not the expected bytes")
-    out = [{"cpu": "MAIN", "prefix": "lunar_mainprg_encounter_store", "base": ENCOUNTER_AT + 2,
-            "data": bytes.fromhex("31C093F8"), "roots": [ENCOUNTER_AT + 2],
-            "source": "MAINPRG encounter refill, move.w d0,$93F8.w (game/lunar_mods.c)"}]
-    for shift, name in ((1, "half"), (2, "quarter"), (3, "eighth")):
-        out.append({"cpu": "MAIN", "prefix": f"lunar_mainprg_encounter_{name}", "base": ENCOUNTER_AT,
-                    "data": bytes([0xE1 | (shift << 1), 0x48]), "roots": [ENCOUNTER_AT],
-                    "source": f"MAINPRG encounter refill, lsl.w #{shift},d0 (game/lunar_mods.c)"})
+def iso_listing() -> dict[str, tuple[int, int]]:
+    import struct
+    with TRACK01.open("rb") as f:
+        def rd(lba, size):
+            out = b""
+            for i in range((size + 2047) // 2048):
+                f.seek((lba + i) * 2352 + 16); out += f.read(2048)
+            return out[:size]
+        pvd = rd(16, 2048); root = pvd[156:190]
+        data = rd(struct.unpack("<I", root[2:6])[0], struct.unpack("<I", root[10:14])[0]); i = 0; out = {}
+        while i < len(data):
+            l = data[i]
+            if l == 0:
+                i = (i // 2048 + 1) * 2048; continue
+            rec = data[i:i + l]; n = rec[33:33 + rec[32]].decode(errors="replace").split(";")[0]
+            if n not in ("\x00", "\x01"):
+                out[n] = (struct.unpack("<I", rec[2:6])[0], struct.unpack("<I", rec[10:14])[0])
+            i += l
     return out
 
 
-def calm_dash_image(mainprg: bytes) -> dict:
-    off = CALM_DASH_BASE - 0xFF0200
-    if mainprg[off:off + len(CALM_DASH_ORIG)] != CALM_DASH_ORIG:
-        die("MAINPRG.TSK dash routine at $FF391A is not the expected bytes (calm-dash image)")
-    return {"cpu": "MAIN", "prefix": "lunar_mainprg_calmdash", "base": CALM_DASH_BASE, "data": CALM_DASH_NEW,
-            "roots": [CALM_DASH_BASE, CALM_DASH_BASE + 6, CALM_DASH_BASE + 14],
-            "source": "MAINPRG dash step start, calmer dash (8 frames x 2 px), game/lunar_mods.c"}
+def main_loader_rows() -> list[tuple]:
+    rows, seen = [], set()
+    for name in sorted(n for n in iso_listing() if n.endswith((".BIN", ".GRP"))):
+        data = iso_file(name); at = data.find(MAIN_LOADER_SIG)
+        while at >= 0:
+            ld = data[at:at + MAIN_LOADER_LEN]
+            a = ld.find(bytes.fromhex("41fa001e43fa"))
+            if a < 0 or not ld.endswith(bytes.fromhex("4ef900ff8000")):
+                die(f"{name}+${at:X}: Main loader signature without the expected lea/jmp")
+            start = at + a + 2 + 0x1E
+            end = at + a + 6 + int.from_bytes(ld[a + 6:a + 8], "big", signed=True)
+            if not (start == at + MAIN_LOADER_LEN and start < end <= len(data)):
+                die(f"{name}+${at:X}: Main loader copy range ${start:X}-${end:X} not as expected")
+            prog = data[start:end]; key = hashlib.sha256(data[at:end]).hexdigest()[:10]
+            if key not in seen:
+                seen.add(key); tag = name.split(".")[0].lower()
+                rows.append(("MAIN", f"lunar_ldr_{tag}_word", 0x200000, data[at:end],
+                             f"{name}+${at:X}: Main loader + program in Word RAM ({end - at} B)"))
+                rows.append(("MAIN", f"lunar_ldr_{tag}_ff8000", 0xFF8000, prog,
+                             f"{name}+${start:X}-${end:X}: program copied to $FF8000 ({len(prog)} B)"))
+            at = data.find(MAIN_LOADER_SIG, at + 1)
+    return rows
 
 
 def resident_capture_images() -> list[dict]:
