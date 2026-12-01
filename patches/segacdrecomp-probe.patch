@@ -1,0 +1,83 @@
+diff --git a/tests/segacd/bios_dual_probe.c b/tests/segacd/bios_dual_probe.c
+index 3414d22..b728e8b 100644
+--- a/tests/segacd/bios_dual_probe.c
++++ b/tests/segacd/bios_dual_probe.c
+@@ -70,6 +70,7 @@ static int export_floor_pc_roots,pc_roots_error;
+ static int capture_sub_vector_changes,sub_vector_capture_error;
+ static uint32_t sub_vector_change_count;
+ static FILE *sub_vector_change_log;
++static int capture_main_vector_changes;   /* LunarRecomp: main-vector-state capture */
+ static int main_pc_capture_enabled,main_pc_capture_matched;
+ static uint32_t main_pc_capture_target,main_pc_capture_observed;
+ static uint16_t main_pc_capture_opcode;
+@@ -165,6 +166,7 @@ static int parse_probe_inputs(void)
+     const char *main_pc=getenv("SEGACD_PROBE_CAPTURE_MAIN_PC");
+     const char *pc_roots=getenv("SEGACD_PROBE_PC_ROOTS");
+     const char *vector_changes=getenv("SEGACD_PROBE_VECTOR_CHANGES");
++    if(getenv("SEGACD_PROBE_MAIN_VECTOR_CHANGES")&&!strcmp(getenv("SEGACD_PROBE_MAIN_VECTOR_CHANGES"),"1"))capture_main_vector_changes=1;
+     if(events&&!parse_pad_events(events)){fprintf(stderr,"invalid SEGACD_PROBE_PAD_EVENTS (expected up to 64 frame:duration:12-bit-mask events)\n");return 0;}
+     if(override) {
+         if(!events||strcmp(override,"1")){fprintf(stderr,"SEGACD_PROBE_PAD_EVENTS_OVERRIDE_START requires pad events and exact value 1\n");return 0;}
+@@ -278,6 +280,29 @@ static int record_sub_vector_change(const uint8_t before[PROBE_SUB_VECTOR_BYTES]
+     ++sub_vector_change_count;
+     return 1;
+ }
++/* LunarRecomp: distinct states of the Main BIOS RAM jump table ($FFFD00-$FFFDBF), one file per
++ * new state, so title catalogs can cover every handler the BIOS/game installs between snapshots. */
++#define PROBE_MAIN_VECTOR_OFFSET 0xFD00u
++#define PROBE_MAIN_VECTOR_BYTES 0xC0u
++#define PROBE_MAIN_VECTOR_STATES 4096u
++static unsigned main_vector_state_count;
++static uint64_t main_vector_seen[PROBE_MAIN_VECTOR_STATES];
++static void record_main_vector_state(const uint8_t *now,uint32_t frame,uint32_t main_pc)
++{
++    uint64_t h=1469598103934665603ull;
++    for(unsigned i=0;i<PROBE_MAIN_VECTOR_BYTES;++i){h^=now[i];h*=1099511628211ull;}
++    for(unsigned n=0;n<main_vector_state_count;++n)if(main_vector_seen[n]==h)return;
++    if(main_vector_state_count>=PROBE_MAIN_VECTOR_STATES)return;
++    main_vector_seen[main_vector_state_count]=h;
++    char name[64],path[4096];
++    snprintf(name,sizeof name,"main-vector-state-%06u.bin",main_vector_state_count);
++    snprintf(path,sizeof path,"%s/%s",dump_directory,name);
++    FILE *f=fopen(path,"wb");if(f){fwrite(now,1,PROBE_MAIN_VECTOR_BYTES,f);fclose(f);}
++    snprintf(path,sizeof path,"%s/main-vector-states.jsonl",dump_directory);
++    f=fopen(path,"ab");
++    if(f){fprintf(f,"{\"state\":%u,\"file\":\"%s\",\"frame\":%u,\"main_pc\":\"%06X\"}\n",main_vector_state_count,name,frame,main_pc);fclose(f);}
++    ++main_vector_state_count;
++}
+ static int close_sub_vector_change_log(void)
+ {
+     if(!sub_vector_change_log)return !sub_vector_capture_error;
+@@ -743,6 +768,7 @@ int main(int argc,char**argv)
+         printf("Audio observation enabled: RF5C164 raw S16 LE stereo at 12500000/384 Hz, raw CDDA sectors and post-fader 44100 Hz CDDA frames; no host mix/output.\n");
+     }
+     uint64_t deadline=strtoull(argv[2],NULL,0),steps=0;
++    uint64_t max_steps=100000000u;{const char*ms=getenv("SEGACD_PROBE_MAX_STEPS");if(ms&&*ms)max_steps=strtoull(ms,NULL,0);}
+     struct {uint32_t main,sub;uint64_t time;} ring[64]={{0}};M68kStepResult status=M68K_STEP_OK;
+     unsigned mask_before=cd.irq_mask,wp_before=cd.write_protect,control_before=cd.drive.control,event_count=0,commands=0,queries=0;
+     uint64_t cdc_before=0;unsigned transfer_before=0,transfers=0;
+@@ -751,12 +777,14 @@ int main(int argc,char**argv)
+     uint32_t first_boot_pc[2]={0};
+     uint32_t selfloop_pc[2][8]={{0}};unsigned selfloop_count[2]={0};
+     unsigned watch_events=0;uint8_t watch_before=0;
+-    while(coordinator.device_time<deadline && steps<100000000u) {
++    while(coordinator.device_time<deadline && steps<max_steps) {
+         ring[steps%64].main=coordinator.cpu[0].state.regs.PC;ring[steps%64].sub=coordinator.cpu[1].state.regs.PC;ring[steps%64].time=coordinator.device_time;
+         g_audio_cycle_counter=(uint32_t)coordinator.cpu[0].state.cycles;
+         uint64_t native_before[2]={coordinator.native_steps[0],coordinator.native_steps[1]};
+         uint64_t floor_before[2]={coordinator.floor_steps[0],coordinator.floor_steps[1]};
+         uint8_t sub_vectors_before[PROBE_SUB_VECTOR_BYTES];
++        uint8_t main_vectors_before[PROBE_MAIN_VECTOR_BYTES];
++        if(capture_main_vector_changes)memcpy(main_vectors_before,g_ram+PROBE_MAIN_VECTOR_OFFSET,sizeof main_vectors_before);
+         ProbeVectorChangeStep vector_step={0};
+         if(capture_sub_vector_changes) {
+             memcpy(sub_vectors_before,cd.prg+PROBE_SUB_VECTOR_BASE,sizeof sub_vectors_before);
+@@ -799,6 +827,8 @@ int main(int argc,char**argv)
+                 status=M68K_STEP_BUS_ERROR;break;
+             }
+         }
++        if(capture_main_vector_changes&&memcmp(main_vectors_before,g_ram+PROBE_MAIN_VECTOR_OFFSET,sizeof main_vectors_before))
++            record_main_vector_state(g_ram+PROBE_MAIN_VECTOR_OFFSET,(uint32_t)(line_number/262u),coordinator.cpu[0].state.regs.PC&0xFFFFFFu);
+         /* Match only a successfully retired Main instruction in this outer
+          * scheduler step. Capture before any subsequent owner can execute. */
+         if(main_pc_capture_enabled&&!main_pc_capture_matched&&status==M68K_STEP_OK&&

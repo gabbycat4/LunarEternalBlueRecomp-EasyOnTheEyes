@@ -1,0 +1,43 @@
+/* Vay presentation adapter (Phase 5, 240 Hz).
+ * Reads each finished scanline through the engine's video observer (machine.h)
+ * and the VDP state after the frame; never changes the machine. Field frames
+ * (320 px map screens) become layers the presenter places at fractional
+ * positions for the in-between pictures. */
+#ifndef LUNAR_VIDEO_H
+#define LUNAR_VIDEO_H
+#include <stdint.h>
+#include "machine.h"
+/* layers: 1 = build field layers for high refresh. LUNAR_VIDEO_CHECK=file.csv
+ * additionally turns the self-checks on (one CSV row per frame).
+ * Returns 1 = ok (also when nothing is enabled). */
+int  lunar_video_install(SegaCDMachine *m, int layers);
+void lunar_video_frame(const SegaCDMachine *m);   /* call after each completed frame */
+void lunar_video_close(void);                     /* prints the check summary */
+void lunar_video_cut(void);                       /* after a save-state load: next frame is a cut */
+/* Runtime switches (main thread, between frames): build layers, dither blending, sprite glide. */
+void lunar_video_set_options(int layers, int dither, int glide);
+/* Soften busy floors: 0 off, 1 light, 2 strong (map layers only, high refresh). */
+void lunar_video_set_soften(int level);
+/* The game's own picture of the latest frame with "Soften busy floors" applied to
+ * its background (plane B) pixels, for pictures shown without layers: battles and
+ * the effect frames around them. Sprites and plane A stay sharp. Stride
+ * GVDP_MAX_WIDTH pixels. NULL = show the machine's picture unchanged. */
+const uint32_t *lunar_video_soft_picture(unsigned width, unsigned height);
+
+/* One layer of a picture, back to front. Pixels are ARGB, alpha 0 =
+ * transparent; they stay unchanged while (slot, version) is unchanged.
+ * x/y = top-left in native screen pixels (fractional); clip_w <= 0 = none. */
+#define LUNAR_LAYER_SLOTS 20                  /* map/panel 4 + sprite groups 8 x 2 */
+typedef struct LunarLayer {
+    const uint32_t *pixels;
+    int width, height, stride;          /* stride in pixels */
+    unsigned slot;
+    uint64_t version;
+    float x, y;
+    int clip_x, clip_y, clip_w, clip_h;
+} LunarLayer;
+/* Layers of the latest frame for the picture at phase 0 (previous camera)
+ * .. 1 (latest camera). Returns the count, or 0 = present the game's own
+ * picture (not a field frame, a cut, a failed check, ...). */
+int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int height);
+#endif

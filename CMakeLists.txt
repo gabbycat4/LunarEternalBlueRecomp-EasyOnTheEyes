@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 3.21)
+project(LunarRecomp VERSION 0.2.0 LANGUAGES C CXX)
+
+# Shared Sega CD engine: git submodule external/segacdrecomp (mstan/segacdrecomp,
+# pinned; tools/lunar_engine_setup.sh). patches/segacdrecomp-probe.patch is applied in
+# its working tree for capture runs only; the game itself does not need it.
+set(SEGACD_ENGINE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/external/segacdrecomp"
+    CACHE PATH "Shared Sega CD engine source root")
+if(NOT EXISTS "${SEGACD_ENGINE_ROOT}/runner/cd/machine.h")
+    message(FATAL_ERROR "Sega CD engine not found at ${SEGACD_ENGINE_ROOT}")
+endif()
+file(STRINGS "${SEGACD_ENGINE_ROOT}/runner/cd/audio_native.h" _lunar_savestate_patch
+     REGEX "segacd_native_audio_save")
+if(NOT _lunar_savestate_patch)
+    message(FATAL_ERROR "Engine patch missing: run tools/lunar_engine_patches.sh (save states need it)")
+endif()
+if(SEGACD_BUILD_NATIVE_RUNNER AND NOT SEGACD_BIOS_PROBE_MODULE_DIR)
+    message(FATAL_ERROR "Generate the owned-input catalogs with tools/lunar_generate.py first.")
+endif()
+
+set(SEGACD_GAME_TARGET LunarRecomp)
+set(SEGACD_GAME_SOURCES
+    game/standalone.c game/standalone_program.c game/lunar_services.c
+    game/presentation.c game/presentation_ui.c game/lunar_motion.c game/lunar_video.c game/lunar_mods.c game/lunar_ff.c game/lunar_state.c game/lunar_slots.c)
+list(TRANSFORM SEGACD_GAME_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+add_subdirectory("${SEGACD_ENGINE_ROOT}" runtime)
+# Battle fast-forward: sped-up sound collects the finished frames pushed to the DRC bridge (game/lunar_ff.c).
+target_link_options(LunarRecomp PRIVATE "-Wl,--wrap=rab_push,--wrap=rab_try_push_prepared")

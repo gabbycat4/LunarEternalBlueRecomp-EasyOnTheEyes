@@ -1,0 +1,17 @@
+#!/bin/sh
+# AppImage entry: user data lives next to the .AppImage (portable), the launcher picks
+# the BIOS/disc on first run and starts the game. Host libraries stay unaffected.
+set -eu
+appdir=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+if [ -n "${APPIMAGE:-}" ]; then
+    package=$(dirname -- "$(readlink -f -- "$APPIMAGE")")
+else
+    package=$appdir
+fi
+export SEGACD_LAUNCHER_PACKAGE_HOME="$package"
+export SEGACD_LAUNCHER_PAYLOAD_ROOT="$appdir/usr/bin"
+# Overlays such as MangoHud arrive through LD_PRELOAD: keep it for the game process only
+# (the launcher hands it back), not for the file pickers and the disc converter.
+export SEGACD_LAUNCHER_HOST_PRELOAD="${LD_PRELOAD:-}"
+unset LD_LIBRARY_PATH LD_PRELOAD
+exec python3 "$appdir/usr/bin/launcher.py" "$@"

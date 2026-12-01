@@ -1,0 +1,77 @@
+# Lunar: Eternal Blue (Sega CD, USA) recomp notes
+
+Plan: ~/Projects/LunarEternalBlue_SegaCD_recomp_plan.txt. Template: ~/Projects/VayRecomp.
+
+## Phase 0 (Dec 1 2026) -- inputs checked
+
+Disc: "Lunar Eternal Blue.cue" + ONE .bin (584,135,664 B = 248,357 raw sectors, no remainder)
+  cue (CRLF)          SHA-256 1821e7f694ffbf3369573a6e9f9a30a0af92cfaea2143a0a0d8baecf0521a738
+  whole .bin          SHA-256 2a934a21bd628527474053bfb3d0be28f0d0e673a9056dd79ac744194bb8e3d3
+  Track 01 (raw 2352) SHA-256 f98a546e856c8c4e8290acd5b5d173cceeed3e71b8d494ea91f8e15fc137a9b1
+  Tracks (file-relative sectors):
+    01 MODE1/2352  0 .. 199640   199,641 sectors (44:21:66), all valid sync + mode 1
+    02 AUDIO       199641 .. 221225  21,585 sectors (~4:48); PREGAP 00:02:00 NOT stored
+                   (engine converter inserts 150 silent sectors); stored part starts silent
+    03 AUDIO       INDEX 00 221226 (stored), INDEX 01 221376, to end: 27,131 sectors (~6:02)
+  Redump: could not find the published hashes for "Lunar - Eternal Blue (USA)" (web search).
+    The rip is structurally clean (no bad sync/mode). TODO if trouble appears: compare with
+    a Redump dat; the data track is what matters for code.
+  Engine converter: VayRecomp/external/segacdrecomp/tools/segacd/disc_image.py inspect-cue
+    ACCEPTS this cue as-is (single FILE, PREGAP -> pregap 150, INDEX 00 kept). No split needed.
+Header (sector 0): "SEGADISCSYSTEM  WD/LUNAR2", system "SEGAOS", date 08011995;
+  "SEGA GENESIS    T-127 1995.AUG", title "LUNAR -ETERNAL BLUE-", serial GM T-127045-00,
+  I/O "J", region U.
+  IP: disc offset $200, size $600   (Vay: $800/$800)
+  SP: disc offset $800, size $7800  (Vay: $1000/$7000)
+
+BIOS: "Sega CD (U) - Model 1 v1.10 (1992).bin" 131,072 B
+  SHA-256 807384678ef259494d943eddb6954dfc7069693d0dde0c424e2028488d88e81a, CRC32 C6D10268,
+  "SEGA-CD BOOT ROM 10/11-1992 1.10" = engine's qualified BIOS (same as Vay).
+
+Saves (personal, DEV ONLY, never in git or a release):
+  LUNAREB-US.brm  73,728 B  SHA-256 0d792a9ea9f556e81a53789d1428d6d10226eb46f3fb1877210ebad9956358db
+                  ENDGAME save. First 8 KB = BIOS-format internal backup RAM (footer
+                  SEGA_CD_ROM / RAM_CARTRIDGE___, 4 files, 67 of 125 blocks free); the
+                  remaining 64 KB are all zero (emulator extra). Runner wants the 8 KB part.
+  Lunar Eternal Blue.sav  8,192 B  SHA-256 51929ac565761edb084d3465890c45a975282a3ca9c9b9af5a52affc071cb353
+                  jgenesis internal backup RAM, save right at the START of the game
+                  (4 files, 67 free). Different content from the endgame one.
+  Lunar Eternal Blue.ramc 131,072 B SHA-256 d3070e6dfacab8bd398c3dada165592abc0d83f2faa89aef826fd24da55794ad
+                  jgenesis RAM cartridge: formatted, EMPTY. Not needed.
+  (Directory entries are stored in the BIOS's protected/ECC form, so names aren't readable raw.)
+
+Disk: Projects drive 95% full, 27 GB free (Dec 1). Enough for the .sgcd (~585 MB) and one
+  build tree; keep an eye on it.
+
+Converted (Dec 1, user ran disc_image.py): work/lunar.sgcd 584,841,456 B
+  file SHA-256    aa64c27c86f4aa3958740dd2123d20b8d2a318b2bbb24193dc0f7bb2e1f6652d
+  PAYLOAD SHA-256 d6a8bef180df9c5f2350241c7bdb773fac516f736c4c396fc25ae6fbac965d33
+    (header+48, re-hashed and verified; this is what segacd_standalone_accept_disc gets)
+  3 tracks, lead-out LBA 248507 (= 248357 stored + 150 virtual pregap). Disc LBAs:
+    01 data  pregap -150, 0 .. 199640
+    02 audio INDEX 00 199641 (virtual 2 s), INDEX 01 199791 .. 221375
+    03 audio INDEX 00 221376, INDEX 01 221526 .. 248506
+
+## PHASE 0 DONE (Dec 1). Next: Phase 1, project from the VayRecomp template.
+
+## Phase 1 (Dec 1) -- project from the VayRecomp template
+- git init -b main; .gitignore first (disc/BIOS/saves/AppImages/work/build/states/userdata).
+- Copied from VayRecomp HEAD ffef6be (v0.2.0) with git archive: CMakeLists.txt, LICENSE, game/,
+  tools/, launcher/, packaging/, patches/. Not copied: tools/vay_dash.py, vay_lzss.py
+  (-> _to_delete/), release/*.md, README (Phase 7).
+- Mechanical rename: vay_/VAY_/VayX/VayRecomp -> lunar_/LUNAR_/LunarX/LunarRecomp (files + code),
+  log tags [LUNAR-*], magics LUNST01/LUNRT01/LUNRAM1/LUNMOT1, settings keys lunar.*,
+  lunar.brm, lunar-settings.ini, work/lunar.sgcd, window/menu title "Lunar: Eternal Blue".
+- Engine: SRC=../VayRecomp/external bash tools/lunar_engine_setup.sh -> submodules
+  external/segacdrecomp @73c9508, external/z80-frontend @7d644bc (nested = Vay's), both
+  patches (savestate, probe) applied in the working tree.
+- standalone_program.c accepts BIOS CRC C6D10268 + Lunar payload d6a8bef1...5d33.
+- Vay gameplay options DISABLED: lunar_mods.c is a no-op (Vay wrote code bytes at $FF391A /
+  $FF932C); F1 rows Battle speed / Random encounters / Calmer dash removed (battle
+  fast-forward still keys on Vay's 256 px + cell h-scroll signature -> re-found in Phase 6;
+  with the row gone it stays at Normal unless LUNAR_BATTLE_SPEED is set). High refresh
+  default OFF until Phase 5. Syntax check (gcc -Wall -Wextra) clean.
+- STILL VAY-SPECIFIC (next): tools/lunar_generate.py (TRACK01 path, data-track hash, Vay mod
+  variant images calmdash/encounters, MAINPRG names), tools/lunar_recipe.json (profiles,
+  dev-* jgenesis save), tools/lunar_extract.py (IP/SP offsets), launcher GAME block,
+  packaging desktop/icon, make_appimage names, CMake VERSION 0.2.0 -> 0.0.1.

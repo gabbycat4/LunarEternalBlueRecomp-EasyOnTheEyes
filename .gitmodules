@@ -1,0 +1,6 @@
+[submodule "external/segacdrecomp"]
+	path = external/segacdrecomp
+	url = https://github.com/mstan/segacdrecomp.git
+[submodule "external/z80-frontend"]
+	path = external/z80-frontend
+	url = https://github.com/mstan/smsggrecomp.git

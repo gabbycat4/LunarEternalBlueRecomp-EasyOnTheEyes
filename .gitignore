@@ -1,0 +1,16 @@
+# Never in git: disc, BIOS, saves, emulators, generated/measured work, builds, releases
+*.bin
+*.cue
+*.sgcd
+*.brm
+*.sav
+*.ramc
+*.AppImage
+*.appimage
+*.sha256
+work/
+build/
+states/
+userdata/
+__pycache__/
+_to_delete/

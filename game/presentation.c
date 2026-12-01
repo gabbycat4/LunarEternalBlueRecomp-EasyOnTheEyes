@@ -1,0 +1,1040 @@
+#include "video/genesis_frame_pixels.h"
+#include "video/genesis_hd_gpu.h"
+#include "video/genesis_raster_jobs.h"
+#include "presentation.h"
+
+#include "presentation_ui.h"
+#include "lunar_video.h"
+#include "lunar_slots.h"
+#include "lunar_mods.h"
+#include "lunar_limits.h"
+#include "audio.h"
+#include "frame_pacer.h"
+#include "host_wait.h"
+#include "backup.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SEGACD_DEFAULT_WIDTH 320
+#define SEGACD_DEFAULT_HEIGHT 224
+#define SEGACD_MAX_SETTINGS_BYTES 4096
+#define SEGACD_GAME_KEY_COUNT 9
+#define SEGACD_PRESENT_SAMPLES 4096
+
+typedef struct SegaCDPresentSample {
+    uint64_t ready, deadline, submit, complete;
+} SegaCDPresentSample;
+
+struct SegaCDPresentation {
+    SDL_Window *window;
+    SDL_Renderer *renderer;
+    SDL_Texture *texture;
+    GenesisHdGpu *hd_gpu;
+    unsigned internal_scale;
+    int hd_requested,hd_checked,native_jobs;
+    SegaCDPresentationUI *ui;
+    SegaCDPresentationSettings settings;
+    char *settings_path;
+    uint32_t *frame_copy;
+    size_t frame_capacity;
+    uint32_t controller_buttons;
+    int game_keys[SEGACD_GAME_KEY_COUNT];
+    int16_t controller_left_x;
+    int16_t controller_left_y;
+    int width;
+    int height;
+    int force_mute;
+    int block_until_release;
+    int running;
+    uint64_t frequency;
+    FramePacer pacer;
+    SegaCDPresentSample *timing;
+    unsigned timing_count;
+    /* High refresh (Phase 5): in-between pictures from field layers. */
+    int high_refresh;                         /* LUNAR_HIGH_REFRESH=0 turns it off */
+    int fast;                                 /* battle fast-forward: one picture per shown frame */
+    int hr_log;                               /* LUNAR_PRESENT_LOG=1 */
+    int state_request, state_request_slot;    /* F1 Save/Load State, taken by standalone.c */
+    Uint32 title_until;                       /* window title shows a message until then */
+    PresentationClock clock;
+    SDL_Texture *lay_tex[LUNAR_LAYER_SLOTS];
+    int lay_tw[LUNAR_LAYER_SLOTS], lay_th[LUNAR_LAYER_SLOTS];
+    uint64_t lay_ver[LUNAR_LAYER_SLOTS];
+    uint64_t hr_return_at;                    /* when the layered path last returned to the game */
+    unsigned long long hr_pictures, hr_frames, hr_dropped, hr_late, hr_fallback, hr_repeats;
+    double hr_late_max_ms, hr_step_max_ms, hr_step_sum_ms, hr_rate;
+    unsigned hr_steps, hr_log_pictures;
+};
+
+static char *copy_string(const char *value) {
+    size_t length;
+    char *copy;
+    if (!value) return NULL;
+    length = strlen(value);
+    if (length == SIZE_MAX) return NULL;
+    copy = (char *)malloc(length + 1);
+    if (copy) memcpy(copy, value, length + 1);
+    return copy;
+}
+
+static int clamp_value(int value, int low, int high) {
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
+
+static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
+    char *equals = strchr(line, '=');
+    char *end;
+    long value;
+    if (!equals) return;
+    *equals++ = '\0';
+    errno = 0;
+    value = strtol(equals, &end, 10);
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    if (errno || end == equals || *end || value < INT_MIN || value > INT_MAX)
+        return;
+    if (strcmp(line, "fullscreen") == 0)
+        settings->fullscreen = clamp_value((int)value, 0, 2);
+    else if (strcmp(line, "window_scale") == 0)
+        settings->window_scale = clamp_value((int)value, 1, 8);
+    else if (strcmp(line, "linear_filter") == 0)
+        settings->linear_filter = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "audio_enabled") == 0)
+        settings->audio_enabled = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "volume") == 0)
+        settings->volume = clamp_value((int)value, 0, 100);
+    else if (strcmp(line, "view_mode") == 0)
+        settings->view_mode = clamp_value((int)value, 0, 2);
+    else if (strcmp(line, "internal_scale") == 0)
+        settings->internal_scale = clamp_value((int)value, 1, 64);
+    else if (strcmp(line, "high_refresh") == 0)
+        settings->high_refresh = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "dither_blend") == 0)
+        settings->dither_blend = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "sprite_glide") == 0)
+        settings->sprite_glide = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "calm_dash") == 0)
+        settings->calm_dash = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "encounters") == 0)
+        settings->encounters = clamp_value((int)value, 0, 3);
+    else if (strcmp(line, "battle_speed") == 0)
+        settings->battle_speed = clamp_value((int)value, 1, 4);
+    else if (strcmp(line, "pixel_perfect") == 0)
+        settings->pixel_perfect = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "soften") == 0)
+        settings->soften = clamp_value((int)value, 0, 2);
+    else if (strcmp(line, "state_slot") == 0)
+        settings->state_slot = clamp_value((int)value, 1, LUNAR_SLOTS);
+}
+
+static void load_settings(const char *path,
+                          SegaCDPresentationSettings *settings) {
+    SDL_RWops *file;
+    Sint64 size;
+    char *data;
+    size_t read_size;
+    char *line;
+    char *next;
+    if (!path || !settings) return;
+    file = SDL_RWFromFile(path, "rb");
+    if (!file) return;
+    size = SDL_RWsize(file);
+    if (size <= 0 || size > SEGACD_MAX_SETTINGS_BYTES) {
+        SDL_RWclose(file);
+        return;
+    }
+    data = (char *)malloc((size_t)size + 1);
+    if (!data) {
+        SDL_RWclose(file);
+        return;
+    }
+    read_size = SDL_RWread(file, data, 1, (size_t)size);
+    if (SDL_RWclose(file) != 0 || read_size != (size_t)size) {
+        free(data);
+        return;
+    }
+    data[size] = '\0';
+    line = data;
+    while (line && *line) {
+        next = strchr(line, '\n');
+        if (next) *next++ = '\0';
+        load_one_setting(line, settings);
+        line = next;
+    }
+    free(data);
+}
+
+unsigned segacd_presentation_startup_scale(const char *path) {
+    SegaCDPresentationSettings settings={0};settings.internal_scale=1;
+    load_settings(path,&settings);return genesis_hd_scale((unsigned)settings.internal_scale);
+}
+void segacd_presentation_native_jobs(SegaCDPresentation *p,int eligible) {
+    if(p)p->native_jobs=eligible!=0;
+}
+static int save_settings(SegaCDPresentation *presentation) {
+    static const char format[] =
+        "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
+        "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
+        "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\n";
+    char contents[384];
+    int content_length;
+    if (!presentation || !presentation->settings_path) return 0;
+    content_length = snprintf(contents, sizeof(contents), format,
+                              presentation->settings.fullscreen,
+                              presentation->settings.window_scale,
+                              presentation->settings.linear_filter,
+                              presentation->settings.audio_enabled,
+                              presentation->settings.volume,
+                              presentation->settings.view_mode,
+                              presentation->settings.internal_scale,
+                              presentation->settings.high_refresh,
+                              presentation->settings.dither_blend,
+                              presentation->settings.sprite_glide,
+                              presentation->settings.calm_dash,
+                              presentation->settings.encounters,
+                              presentation->settings.battle_speed,
+                              presentation->settings.state_slot,
+                              presentation->settings.pixel_perfect,
+                              presentation->settings.soften);
+    if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
+        return 0;
+    }
+    return segacd_atomic_file_store(presentation->settings_path, contents,
+                                    (size_t)content_length);
+}
+
+static void apply_audio(SegaCDPresentation *presentation) {
+    int volume;
+    if (!presentation) return;
+    volume = presentation->settings.audio_enabled
+                 ? presentation->settings.volume : 0;
+    if (presentation->force_mute) volume = 0;
+    audio_set_master_volume(volume);
+}
+
+static int apply_setting(void *context, const char *key, int value) {
+    SegaCDPresentation *presentation = (SegaCDPresentation *)context;
+    if (!presentation || !key) return 0;
+    if(!strcmp(key,"video.internal_resolution")){
+        if(value<1||value>64)return 0;
+        presentation->settings.internal_scale=value;return 1;
+    }
+    if (strcmp(key, RECOMP_RUNTIME_UI_KEY_FULLSCREEN) == 0) {
+        Uint32 flags = 0;
+        if (value == 1) flags = SDL_WINDOW_FULLSCREEN_DESKTOP;
+        else if (value == 2) flags = SDL_WINDOW_FULLSCREEN;
+        if (SDL_SetWindowFullscreen(presentation->window, flags) != 0)
+            return 0;
+        presentation->settings.fullscreen = value;
+        return 1;
+    }
+    if (strcmp(key, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE) == 0) {
+        int width = presentation->width > 0
+                        ? presentation->width : SEGACD_DEFAULT_WIDTH;
+        int height = presentation->height > 0
+                         ? presentation->height : SEGACD_DEFAULT_HEIGHT;
+        if (value < 1 || value > 8 || width > INT_MAX / value ||
+            height > INT_MAX / value)
+            return 0;
+        SDL_SetWindowSize(presentation->window, width * value, height * value);
+        presentation->settings.window_scale = value;
+        return 1;
+    }
+    if (strcmp(key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER) == 0) {
+        if (presentation->texture) {
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+            if (SDL_SetTextureScaleMode(presentation->texture,
+                value ? SDL_ScaleModeLinear : SDL_ScaleModeNearest) != 0)
+                return 0;
+#else
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, value ? "1" : "0");
+            SDL_DestroyTexture(presentation->texture);
+            presentation->texture = NULL;
+#endif
+        }
+        presentation->settings.linear_filter = value != 0;
+        return 1;
+    }
+    if (strcmp(key, RECOMP_RUNTIME_UI_KEY_AUDIO) == 0) {
+        presentation->settings.audio_enabled = value != 0;
+        apply_audio(presentation);
+        return 1;
+    }
+    if (strcmp(key, RECOMP_RUNTIME_UI_KEY_VOLUME) == 0) {
+        presentation->settings.volume = clamp_value(value, 0, 100);
+        apply_audio(presentation);
+        return 1;
+    }
+    if (strcmp(key, RECOMP_RUNTIME_UI_KEY_VIEW_MODE) == 0) {
+        if (value < RECOMP_RUNTIME_UI_VIEW_NATIVE ||
+            value > RECOMP_RUNTIME_UI_VIEW_ADAPTIVE) return 0;
+        presentation->settings.view_mode=value;
+        return 1;
+    }
+    return 0;
+}
+
+static void persist_settings(void *context,
+                             const SegaCDPresentationSettings *settings) {
+    SegaCDPresentation *presentation = (SegaCDPresentation *)context;
+    if (!presentation || !settings) return;
+    presentation->settings = *settings;
+    if (!save_settings(presentation))
+        fprintf(stderr, "Cannot atomically save Lunar settings: %s\n",
+                presentation->settings_path ? presentation->settings_path
+                                            : "(no path)");
+}
+
+static unsigned supported_view_modes(void *context) {
+    (void)context;
+    return RECOMP_RUNTIME_UI_VIEW_MODE_NATIVE |
+           RECOMP_RUNTIME_UI_VIEW_MODE_FIXED_16_9 |
+           RECOMP_RUNTIME_UI_VIEW_MODE_ADAPTIVE;
+}
+
+static int is_game_key(SDL_Scancode key) {
+    switch (key) {
+    case SDL_SCANCODE_UP:
+    case SDL_SCANCODE_DOWN:
+    case SDL_SCANCODE_LEFT:
+    case SDL_SCANCODE_RIGHT:
+    case SDL_SCANCODE_Z:
+    case SDL_SCANCODE_X:
+    case SDL_SCANCODE_C:
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int game_key_slot(SDL_Scancode key) {
+    switch (key) {
+    case SDL_SCANCODE_UP: return 0;
+    case SDL_SCANCODE_DOWN: return 1;
+    case SDL_SCANCODE_LEFT: return 2;
+    case SDL_SCANCODE_RIGHT: return 3;
+    case SDL_SCANCODE_Z: return 4;
+    case SDL_SCANCODE_X: return 5;
+    case SDL_SCANCODE_C: return 6;
+    case SDL_SCANCODE_RETURN: return 7;
+    case SDL_SCANCODE_KP_ENTER: return 8;
+    default: return -1;
+    }
+}
+
+static int map_key(SDL_Scancode key, RecompRuntimeUiInput *input) {
+    switch (key) {
+    case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_F1:
+        *input = RECOMP_RUNTIME_UI_INPUT_TOGGLE;
+        return 1;
+    case SDL_SCANCODE_UP: *input = RECOMP_RUNTIME_UI_INPUT_UP; return 1;
+    case SDL_SCANCODE_DOWN: *input = RECOMP_RUNTIME_UI_INPUT_DOWN; return 1;
+    case SDL_SCANCODE_LEFT: *input = RECOMP_RUNTIME_UI_INPUT_LEFT; return 1;
+    case SDL_SCANCODE_RIGHT: *input = RECOMP_RUNTIME_UI_INPUT_RIGHT; return 1;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        *input = RECOMP_RUNTIME_UI_INPUT_ACCEPT;
+        return 1;
+    case SDL_SCANCODE_BACKSPACE:
+        *input = RECOMP_RUNTIME_UI_INPUT_BACK;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int map_controller_button(Uint8 button, int menu_open,
+                                 RecompRuntimeUiInput *input) {
+    switch (button) {
+    case SDL_CONTROLLER_BUTTON_DPAD_UP:
+        *input = RECOMP_RUNTIME_UI_INPUT_UP; return 1;
+    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+        *input = RECOMP_RUNTIME_UI_INPUT_DOWN; return 1;
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+        *input = RECOMP_RUNTIME_UI_INPUT_LEFT; return 1;
+    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+        *input = RECOMP_RUNTIME_UI_INPUT_RIGHT; return 1;
+    case SDL_CONTROLLER_BUTTON_A:
+        *input = RECOMP_RUNTIME_UI_INPUT_ACCEPT; return 1;
+    case SDL_CONTROLLER_BUTTON_B:
+        if (!menu_open) return 0; /* Genesis B remains the game's C button. */
+        *input = RECOMP_RUNTIME_UI_INPUT_BACK;
+        return 1;
+    case SDL_CONTROLLER_BUTTON_BACK:
+        *input = menu_open ? RECOMP_RUNTIME_UI_INPUT_BACK
+                           : RECOMP_RUNTIME_UI_INPUT_TOGGLE;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int game_inputs_held(const SegaCDPresentation *presentation) {
+    size_t i;
+    if (!presentation) return 0;
+    for (i = 0; i < sizeof(presentation->game_keys) /
+                    sizeof(presentation->game_keys[0]); ++i) {
+        if (presentation->game_keys[i]) return 1;
+    }
+    return presentation->controller_buttons != 0 ||
+           presentation->controller_left_x < -16000 ||
+           presentation->controller_left_x > 16000 ||
+           presentation->controller_left_y < -16000 ||
+           presentation->controller_left_y > 16000;
+}
+
+/* Lunar switches (F1 menu). Phase 1: Vay's gameplay rows (battle speed, encounters,
+ * calmer dash) removed; Lunar's own are re-found in Phase 6. Environment variables still win at startup for tests. */
+static const char *const lunar_encounter_names[] = {"Normal", "Half", "Quarter", "Eighth"};
+static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
+static const char *const lunar_soften_names[] = {"Off", "Light", "Strong"};
+static const char *const lunar_slot_names[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
+static const RecompRuntimeUiItem lunar_items[] = {
+    {"lunar.state_slot", "Save states", "State slot",
+     "Which of the 9 save-state slots Save State and Load State use. States work only with this version of the game; your in-game saves are never changed by them.",
+     RECOMP_RUNTIME_UI_CHOICE, 1, LUNAR_SLOTS, 1, lunar_slot_names, LUNAR_SLOTS, NULL},
+    {RECOMP_RUNTIME_UI_KEY_SAVE_STATE, "Save states", "Save State",
+     "Save the game exactly as it is now into the chosen slot (replaces what was there).",
+     RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL},
+    {RECOMP_RUNTIME_UI_KEY_LOAD_STATE, "Save states", "Load State",
+     "Continue from the state in the chosen slot. Your in-game saves stay as they are now.",
+     RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL},
+    {"lunar.high_refresh", "Video", "High refresh rate (map screens)",
+     "Map screens glide at your display's refresh rate (e.g. 240 Hz). Battles, movies and menus keep the original pictures.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.pixel_perfect", "Video", "Pixel-perfect size",
+     "Every game pixel gets the same whole number of screen pixels (black borders where the screen is not a multiple). Fine patterns no longer crawl while the map moves; the picture can be smaller.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.soften", "Easy on the Eyes", "Soften busy floors",
+     "Tiny high-contrast dots on map floors (caves, sand) are softened a little so they don't twinkle when you start walking. Map backgrounds only; characters, the side panel and battles stay sharp.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_soften_names, 3, NULL},
+    {"lunar.dither_blend", "Easy on the Eyes", "Smooth fine patterns",
+     "Fine checker patterns (fences, shading) are shown as their average colour so they don't flash while scrolling.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.sprite_glide", "Easy on the Eyes", "Smooth character motion",
+     "People and objects glide with the map between pictures instead of hopping (high refresh rate only).",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+};
+static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item) {
+    if (!p || !item || !item->key) return NULL;
+    if (!strcmp(item->key, "lunar.high_refresh")) return &p->settings.high_refresh;
+    if (!strcmp(item->key, "lunar.dither_blend")) return &p->settings.dither_blend;
+    if (!strcmp(item->key, "lunar.sprite_glide")) return &p->settings.sprite_glide;
+    if (!strcmp(item->key, "lunar.calm_dash")) return &p->settings.calm_dash;
+    if (!strcmp(item->key, "lunar.encounters")) return &p->settings.encounters;
+    if (!strcmp(item->key, "lunar.battle_speed")) return &p->settings.battle_speed;
+    if (!strcmp(item->key, "lunar.state_slot")) return &p->settings.state_slot;
+    if (!strcmp(item->key, "lunar.pixel_perfect")) return &p->settings.pixel_perfect;
+    if (!strcmp(item->key, "lunar.soften")) return &p->settings.soften;
+    return NULL;
+}
+static void lunar_apply_switches(SegaCDPresentation *p) {
+    p->high_refresh = p->settings.high_refresh;
+    lunar_video_set_options(p->settings.high_refresh, p->settings.dither_blend, p->settings.sprite_glide);
+    lunar_mods_set_calm_dash(p->settings.calm_dash);
+    lunar_mods_set_encounters(p->settings.encounters);
+    lunar_video_set_soften(p->settings.soften);
+    /* whole-number scale for the logical-size paths (map layers and the ordinary picture) */
+    SDL_RenderSetIntegerScale(p->renderer, p->settings.pixel_perfect ? SDL_TRUE : SDL_FALSE);
+}
+static int lunar_get_extra(void *context, const RecompRuntimeUiItem *item, int *value_out) {
+    int *v = lunar_setting((SegaCDPresentation *)context, item);
+    if (!v || !value_out) return 0;
+    *value_out = *v;
+    return 1;
+}
+static int lunar_set_extra(void *context, const RecompRuntimeUiItem *item, int value) {
+    SegaCDPresentation *p = (SegaCDPresentation *)context;
+    int *v = lunar_setting(p, item);
+    if (!v) return 0;
+    *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOTS) :
+         !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 2) :
+         !strcmp(item->key, "lunar.encounters") ? clamp_value(value, 0, 3) :
+         !strcmp(item->key, "lunar.battle_speed") ? clamp_value(value, 1, 4) : (value ? 1 : 0);
+    lunar_apply_switches(p);
+    if (!save_settings(p))
+        fprintf(stderr, "Could not save Lunar settings to %s\n", p->settings_path ? p->settings_path : "(none)");
+    return 1;
+}
+/* Save State / Load State rows: queued here, performed by standalone.c at its safe point. */
+static int lunar_run_action(void *context, const RecompRuntimeUiItem *item) {
+    SegaCDPresentation *p = (SegaCDPresentation *)context;
+    if (!p || !item || !item->key) return 0;
+    if (!strcmp(item->key, RECOMP_RUNTIME_UI_KEY_SAVE_STATE)) p->state_request = 1;
+    else if (!strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LOAD_STATE)) p->state_request = 2;
+    else return 0;
+    p->state_request_slot = clamp_value(p->settings.state_slot, 1, LUNAR_SLOTS);
+    return 1;
+}
+static int lunar_is_enabled(void *context, const RecompRuntimeUiItem *item) {
+    SegaCDPresentation *p = (SegaCDPresentation *)context;
+    if (p && item && item->key && !strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LOAD_STATE))
+        return lunar_slots_exists(clamp_value(p->settings.state_slot, 1, LUNAR_SLOTS));
+    return 1;
+}
+int segacd_presentation_take_state_request(SegaCDPresentation *p, int *slot) {
+    if (!p) return 0;
+    if (p->title_until && SDL_GetTicks() >= p->title_until) {   /* message time is over */
+        SDL_SetWindowTitle(p->window, "Lunar: Eternal Blue");
+        p->title_until = 0;
+    }
+    int r = p->state_request;
+    if (r && slot) *slot = p->state_request_slot;
+    p->state_request = 0;
+    return r;
+}
+void segacd_presentation_state_message(SegaCDPresentation *p, const char *text, int close_menu) {
+    if (!p || !text) return;
+    char title[192];
+    snprintf(title, sizeof title, "Lunar: Eternal Blue - %s", text);
+    SDL_SetWindowTitle(p->window, title);
+    p->title_until = SDL_GetTicks() + 4000;
+    if (!p->title_until) p->title_until = 1;
+    segacd_presentation_ui_set_status(p->ui, text);
+    if (close_menu && segacd_presentation_ui_is_open(p->ui)) {
+        segacd_presentation_ui_close(p->ui);
+        p->block_until_release = 1;          /* the Enter/button that chose Load stays with the menu */
+    }
+}
+
+static void lunar_env_override(int *setting, const char *name) {
+    const char *e = getenv(name);
+    if (e && *e) *setting = *e != '0';
+}
+
+SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
+                                               SDL_Renderer *renderer,
+                                               const char *settings_path,
+                                               int force_mute) {
+    SegaCDPresentation *presentation;
+    SegaCDPresentationUIConfig ui_config;
+    if (!window || !renderer || !settings_path || !*settings_path) return NULL;
+    presentation = (SegaCDPresentation *)calloc(1, sizeof(*presentation));
+    if (!presentation) return NULL;
+    presentation->window = window;
+    presentation->renderer = renderer;
+    presentation->frequency = SDL_GetPerformanceFrequency();
+    if (!frame_pacer_init_ratio(&presentation->pacer, presentation->frequency,
+                               896040u, 53693175u)) {
+        free(presentation);
+        return NULL;
+    }
+    presentation->running = 1;
+    {
+        const char *hr = getenv("LUNAR_HIGH_REFRESH"), *lg = getenv("LUNAR_PRESENT_LOG");
+        (void)hr;   /* LUNAR_HIGH_REFRESH is applied with the menu switches below */
+        presentation->hr_log = lg && *lg == '1';
+    }
+    const char *timing = getenv("GENESIS_PRESENT_TIMING");
+    if (timing && *timing && *timing != '0')
+        presentation->timing = calloc(SEGACD_PRESENT_SAMPLES, sizeof *presentation->timing);
+    presentation->settings_path = copy_string(settings_path);
+    presentation->width = SEGACD_DEFAULT_WIDTH;
+    presentation->height = SEGACD_DEFAULT_HEIGHT;
+    presentation->force_mute = force_mute != 0;
+    presentation->settings.fullscreen = 0;
+    presentation->settings.window_scale = 3;
+    presentation->settings.linear_filter = 0;
+    presentation->settings.audio_enabled = 1;
+    presentation->settings.volume = 100;
+    presentation->settings.view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
+    presentation->settings.internal_scale=1;
+    presentation->settings.high_refresh = 0;   /* off until Phase 5 (240 Hz port) */
+    presentation->settings.dither_blend = 1;
+    presentation->settings.sprite_glide = 1;
+    presentation->settings.calm_dash = 0;
+    presentation->settings.battle_speed = 1;
+    presentation->settings.state_slot = 1;
+    presentation->settings.pixel_perfect = 0;
+    presentation->settings.soften = 1;          /* Light */
+    if (!presentation->settings_path) {
+        free(presentation->timing);
+        free(presentation);
+        return NULL;
+    }
+    load_settings(presentation->settings_path, &presentation->settings);
+    lunar_env_override(&presentation->settings.high_refresh, "LUNAR_HIGH_REFRESH");
+    lunar_env_override(&presentation->settings.dither_blend, "LUNAR_DITHER_BLEND");
+    lunar_env_override(&presentation->settings.sprite_glide, "LUNAR_SPRITE_GLIDE");
+    lunar_env_override(&presentation->settings.calm_dash, "LUNAR_CALM_DASH");
+    { const char *e = getenv("LUNAR_BATTLE_SPEED"); if (e && *e) presentation->settings.battle_speed = clamp_value(atoi(e), 1, 4); }
+    { const char *e = getenv("LUNAR_ENCOUNTERS"); if (e && *e) presentation->settings.encounters = clamp_value(atoi(e), 0, 3); }
+    { const char *e = getenv("LUNAR_SOFTEN"); if (e && *e) presentation->settings.soften = clamp_value(atoi(e), 0, 2); }
+    lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
+    lunar_apply_switches(presentation);
+    presentation->internal_scale=genesis_hd_scale((unsigned)presentation->settings.internal_scale);
+    presentation->hd_requested=presentation->internal_scale>1||getenv("GENESIS_INTERNAL_SCALE")!=NULL;
+    gvdp_hd_enable(presentation->hd_requested);
+
+    /* Owner-facing launches always start in a normal window, even if an older
+       settings file requested fullscreen. The UI can still change it in-session. */
+    presentation->settings.fullscreen = 0;
+    SDL_SetWindowTitle(window, "Lunar: Eternal Blue");
+    if (SDL_SetWindowFullscreen(window, 0) != 0) {
+        free(presentation->timing);
+        free(presentation->settings_path);
+        free(presentation);
+        return NULL;
+    }
+    int initial_width=presentation->settings.view_mode==RECOMP_RUNTIME_UI_VIEW_NATIVE ?
+        presentation->width : 398;
+    SDL_SetWindowSize(window,
+                      initial_width * presentation->settings.window_scale,
+                      presentation->height * presentation->settings.window_scale);
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,
+                presentation->settings.linear_filter ? "1" : "0");
+    apply_audio(presentation);
+
+    memset(&ui_config, 0, sizeof(ui_config));
+    ui_config.settings = &presentation->settings;
+    ui_config.callbacks.context = presentation;
+    ui_config.callbacks.apply_setting = apply_setting;
+    ui_config.callbacks.save_settings = persist_settings;
+    ui_config.callbacks.supported_view_modes = supported_view_modes;
+    ui_config.callbacks.get_extra_value = lunar_get_extra;
+    ui_config.callbacks.set_extra_value = lunar_set_extra;
+    ui_config.callbacks.run_extra_action = lunar_run_action;
+    ui_config.callbacks.is_extra_enabled = lunar_is_enabled;
+    ui_config.extra_items = lunar_items;
+    ui_config.extra_item_count = sizeof lunar_items / sizeof lunar_items[0];
+    ui_config.window_scale_max = 8;
+    presentation->ui = segacd_presentation_ui_create(&ui_config);
+    if (!presentation->ui) {
+        free(presentation->timing);
+        free(presentation->settings_path);
+        free(presentation);
+        return NULL;
+    }
+    return presentation;
+}
+
+void segacd_presentation_destroy(SegaCDPresentation *presentation) {
+    if (!presentation) return;
+    if (presentation->timing) {
+        SDL_RendererInfo info = {0};
+        SDL_GetRendererInfo(presentation->renderer, &info);
+        fprintf(stderr,"[CD_PRESENT] frequency=%llu backend=%s flags=%u native_wait=%d samples=%u\n",
+            (unsigned long long)presentation->frequency, info.name ? info.name : "unknown",
+            info.flags, genesis_host_wait_native_active(), presentation->timing_count);
+        for (unsigned i = 0; i < presentation->timing_count; ++i) {
+            const SegaCDPresentSample *s = &presentation->timing[i];
+            fprintf(stderr,"[CD_PRESENT] sample=%u ready=%llu deadline=%llu submit=%llu complete=%llu\n",
+                i,(unsigned long long)s->ready,(unsigned long long)s->deadline,
+                (unsigned long long)s->submit,(unsigned long long)s->complete);
+        }
+        free(presentation->timing);
+    }
+    if (presentation->hr_frames || presentation->hr_log)
+        fprintf(stderr, "[LUNAR-PRESENT] high refresh %s: display %.2f Hz, layered game frames %llu, pictures %llu, "
+                "dropped %llu, late>1ms %llu (max %.2f ms), fallback frames %llu (repeated pictures %llu), game step avg %.2f ms max %.2f ms\n",
+                presentation->high_refresh ? "on" : "off", presentation->hr_rate, presentation->hr_frames,
+                presentation->hr_pictures, presentation->hr_dropped, presentation->hr_late, presentation->hr_late_max_ms,
+                presentation->hr_fallback, presentation->hr_repeats, presentation->hr_steps ? presentation->hr_step_sum_ms / presentation->hr_steps : 0.0,
+                presentation->hr_step_max_ms);
+    for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
+    segacd_presentation_ui_destroy(presentation->ui);
+    genesis_hd_gpu_destroy(presentation->hd_gpu);
+    if (presentation->texture) SDL_DestroyTexture(presentation->texture);
+    free(presentation->frame_copy);
+    free(presentation->settings_path);
+    free(presentation);
+}
+
+void segacd_presentation_set_running(SegaCDPresentation *presentation, int running) {
+    if (!presentation) return;
+    presentation->running = running != 0;
+    if (!running) frame_pacer_reset(&presentation->pacer);
+}
+
+int segacd_presentation_handle_event(SegaCDPresentation *presentation,
+                                     const SDL_Event *event) {
+    RecompRuntimeUiInput input;
+    int was_open;
+    int was_draining;
+    int consumed = 0;
+    if (!presentation || !event) return 0;
+    if(event->type==SDL_RENDER_TARGETS_RESET||event->type==SDL_RENDER_DEVICE_RESET){
+        genesis_hd_gpu_destroy(presentation->hd_gpu);presentation->hd_gpu=NULL;presentation->hd_checked=0;
+        for(int i=0;i<LUNAR_LAYER_SLOTS;++i){if(presentation->lay_tex[i])SDL_DestroyTexture(presentation->lay_tex[i]);
+            presentation->lay_tex[i]=NULL;presentation->lay_ver[i]=0;}
+    }
+    was_open = segacd_presentation_ui_is_open(presentation->ui);
+    was_draining = presentation->block_until_release;
+    if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
+        SDL_Scancode key = event->key.keysym.scancode;
+        int pressed = event->type == SDL_KEYDOWN;
+        int slot = game_key_slot(key);
+        if (slot >= 0) presentation->game_keys[slot] = pressed;
+        if (map_key(key, &input)) {
+            consumed = segacd_presentation_ui_handle_input(
+                presentation->ui, input, pressed, event->key.repeat != 0);
+        }
+        if (was_open && !segacd_presentation_ui_is_open(presentation->ui))
+            presentation->block_until_release = 1;
+        if (consumed || was_open || segacd_presentation_ui_is_open(presentation->ui))
+            return 1;
+        if (was_draining) {
+            (void)segacd_presentation_blocks_game_input(presentation);
+            return 1;
+        }
+        return (is_game_key(key) &&
+                segacd_presentation_blocks_game_input(presentation)) ? 1 : 0;
+    }
+    if (event->type == SDL_CONTROLLERBUTTONDOWN ||
+        event->type == SDL_CONTROLLERBUTTONUP) {
+        Uint8 button = event->cbutton.button;
+        int pressed = event->type == SDL_CONTROLLERBUTTONDOWN;
+        if (button < 32) {
+            uint32_t bit = UINT32_C(1) << button;
+            if (pressed) presentation->controller_buttons |= bit;
+            else presentation->controller_buttons &= ~bit;
+        }
+        if (map_controller_button(button, was_open, &input)) {
+            consumed = segacd_presentation_ui_handle_input(
+                presentation->ui, input, pressed, 0);
+        }
+        if (was_open && !segacd_presentation_ui_is_open(presentation->ui))
+            presentation->block_until_release = 1;
+        if (consumed || was_open || segacd_presentation_ui_is_open(presentation->ui))
+            return 1;
+        if (was_draining) {
+            (void)segacd_presentation_blocks_game_input(presentation);
+            return 1;
+        }
+        return segacd_presentation_blocks_game_input(presentation);
+    }
+    if (event->type == SDL_CONTROLLERDEVICEREMOVED) {
+        presentation->controller_buttons = 0;
+        presentation->controller_left_x = 0;
+        presentation->controller_left_y = 0;
+        return segacd_presentation_blocks_game_input(presentation);
+    }
+    if (event->type == SDL_CONTROLLERAXISMOTION) {
+        if (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
+            presentation->controller_left_x = event->caxis.value;
+        else if (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
+            presentation->controller_left_y = event->caxis.value;
+        return segacd_presentation_is_open(presentation) ||
+               segacd_presentation_blocks_game_input(presentation);
+    }
+    if (event->type == SDL_WINDOWEVENT &&
+        event->window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+        return segacd_presentation_is_open(presentation) ||
+               segacd_presentation_blocks_game_input(presentation);
+    return was_open || segacd_presentation_ui_is_open(presentation->ui);
+}
+
+void segacd_presentation_set_fast(SegaCDPresentation *presentation, int fast) {
+    if (presentation) presentation->fast = fast != 0;
+}
+
+uint64_t segacd_presentation_next_deadline(const SegaCDPresentation *presentation) {
+    return presentation && presentation->pacer.active ? presentation->pacer.next : 0;
+}
+
+uint64_t segacd_presentation_frame_ticks(const SegaCDPresentation *presentation) {
+    return presentation ? presentation->pacer.period : 0;
+}
+
+int segacd_presentation_battle_speed(const SegaCDPresentation *presentation) {
+    return presentation ? clamp_value(presentation->settings.battle_speed, 1, 4) : 1;
+}
+
+int segacd_presentation_hd_requested(const SegaCDPresentation *presentation) {
+    return presentation && presentation->hd_requested;
+}
+
+int segacd_presentation_is_open(const SegaCDPresentation *presentation) {
+    return presentation &&
+           segacd_presentation_ui_is_open(presentation->ui);
+}
+
+unsigned segacd_presentation_view_width(const SegaCDPresentation *presentation) {
+    int w=0,h=0;
+    if (!presentation || presentation->settings.view_mode==RECOMP_RUNTIME_UI_VIEW_NATIVE)
+        return SEGACD_DEFAULT_WIDTH;
+    if (presentation->settings.view_mode==RECOMP_RUNTIME_UI_VIEW_FIXED_16_9) {
+        w=16;h=9;
+    } else if (SDL_GetRendererOutputSize(presentation->renderer,&w,&h)!=0 || w<=0 || h<=0)
+        return SEGACD_DEFAULT_WIDTH;
+    uint64_t width=((uint64_t)SEGACD_DEFAULT_HEIGHT*(unsigned)w+(unsigned)h/2u)/(unsigned)h;
+    if (width<SEGACD_DEFAULT_WIDTH)width=SEGACD_DEFAULT_WIDTH;
+    if (width>LUNAR_MAX_VIEW_WIDTH)width=LUNAR_MAX_VIEW_WIDTH;
+    return (unsigned)width & ~1u;
+}
+
+int segacd_presentation_blocks_game_input(
+    SegaCDPresentation *presentation) {
+    if (!presentation) return 0;
+    if (segacd_presentation_ui_is_open(presentation->ui)) return 1;
+    if (!presentation->block_until_release) return 0;
+    if (game_inputs_held(presentation)) return 1;
+    presentation->block_until_release = 0;
+    return 0;
+}
+
+static int ensure_frame_capacity(SegaCDPresentation *presentation,
+                                 size_t needed) {
+    uint32_t *resized;
+    if (needed <= presentation->frame_capacity) return 1;
+    resized = (uint32_t *)realloc(presentation->frame_copy,
+                                  needed * sizeof(*resized));
+    if (!resized) return 0;
+    presentation->frame_copy = resized;
+    presentation->frame_capacity = needed;
+    return 1;
+}
+
+static int ensure_texture(SegaCDPresentation *presentation,
+                          int width, int height) {
+    if (presentation->texture && presentation->width == width &&
+        presentation->height == height)
+        return 1;
+    if (presentation->texture) SDL_DestroyTexture(presentation->texture);
+    presentation->texture = SDL_CreateTexture(
+        presentation->renderer, SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_STREAMING, width, height);
+    if (!presentation->texture) return 0;
+    SDL_SetTextureBlendMode(presentation->texture, SDL_BLENDMODE_NONE);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    SDL_SetTextureScaleMode(presentation->texture,
+        presentation->settings.linear_filter ? SDL_ScaleModeLinear
+                                             : SDL_ScaleModeNearest);
+#endif
+    presentation->width = width;
+    presentation->height = height;
+    return 1;
+}
+
+/* ------------------------------------------------ high refresh (Phase 5.3)
+ * Field frames come as layers (game/lunar_video.c). Each layer is a texture
+ * uploaded only when its version changes (once per game frame); the graphics
+ * card places it at fractional positions for every picture. A presentation
+ * clock at the display's rate issues the pictures inside each game frame's
+ * interval: phase 0 = previous camera .. latest camera, one game frame
+ * behind (WotES / FF1 method). Nearest filtering only, no blending. */
+static double display_rate(SegaCDPresentation *p)
+{
+    const char *e = getenv("LUNAR_DISPLAY_RATE");
+    if (e && *e) { double r = atof(e); if (r > 0.0) return r; }
+    SDL_DisplayMode dm;
+    int display = SDL_GetWindowDisplayIndex(p->window);
+    if (display >= 0 && SDL_GetCurrentDisplayMode(display, &dm) == 0 && dm.refresh_rate > 0) return dm.refresh_rate;
+    return 60.0;
+}
+
+static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int width, int height)
+{
+    for (int i = 0; i < n; ++i) {
+        unsigned s = L[i].slot;
+        if (s >= LUNAR_LAYER_SLOTS || L[i].width <= 0 || L[i].height <= 0 || !L[i].pixels) return 0;
+        if (!p->lay_tex[s] || p->lay_tw[s] < L[i].width || p->lay_th[s] < L[i].height) {
+            int tw = L[i].width > 336 ? L[i].width : 336, th = L[i].height > 256 ? L[i].height : 256;
+            if (p->lay_tex[s]) SDL_DestroyTexture(p->lay_tex[s]);
+            p->lay_tex[s] = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, tw, th);
+            if (!p->lay_tex[s]) { fprintf(stderr, "[LUNAR-PRESENT] layer texture: %s\n", SDL_GetError()); return 0; }
+            SDL_SetTextureBlendMode(p->lay_tex[s], SDL_BLENDMODE_BLEND);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+            SDL_SetTextureScaleMode(p->lay_tex[s], SDL_ScaleModeNearest);
+#endif
+            p->lay_tw[s] = tw; p->lay_th[s] = th; p->lay_ver[s] = 0;
+        }
+        if (p->lay_ver[s] != L[i].version) {
+            SDL_Rect r = {0, 0, L[i].width, L[i].height};
+            if (SDL_UpdateTexture(p->lay_tex[s], &r, L[i].pixels, L[i].stride * (int)sizeof(uint32_t)) != 0) return 0;
+            p->lay_ver[s] = L[i].version;
+        }
+    }
+    SDL_RenderSetLogicalSize(p->renderer, width, height);
+    SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
+    if (SDL_RenderClear(p->renderer) != 0) return 0;
+    for (int i = 0; i < n; ++i) {
+        SDL_Rect clip = {L[i].clip_x, L[i].clip_y, L[i].clip_w, L[i].clip_h};
+        SDL_Rect full = {0, 0, width, height};
+        SDL_RenderSetClipRect(p->renderer, L[i].clip_w > 0 && L[i].clip_h > 0 ? &clip : &full);
+        SDL_Rect src = {0, 0, L[i].width, L[i].height};
+        SDL_FRect dst = {L[i].x, L[i].y, (float)L[i].width, (float)L[i].height};
+        if (SDL_RenderCopyF(p->renderer, p->lay_tex[L[i].slot], &src, &dst) != 0) { SDL_RenderSetClipRect(p->renderer, NULL); return 0; }
+    }
+    SDL_RenderSetClipRect(p->renderer, NULL);
+    return 1;
+}
+
+/* 1 = this frame was presented as layered pictures; 0 = use the ordinary path. */
+static int present_layered(SegaCDPresentation *p, int width, int height)
+{
+    LunarLayer L[LUNAR_LAYER_SLOTS];
+    double rate = display_rate(p);
+    p->hr_rate = rate;
+    if (rate < 70.0) return 0;                                   /* a 60 Hz display gains nothing */
+    if (lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height) <= 0) { if (p->hr_frames) ++p->hr_fallback; return 0; }
+    uint64_t ready = SDL_GetPerformanceCounter();
+    if (p->hr_return_at && ready > p->hr_return_at) {           /* game step since the last layered return */
+        double step = (double)(ready - p->hr_return_at) * 1000.0 / (double)p->frequency;
+        if (step < 100.0) { p->hr_step_sum_ms += step; ++p->hr_steps; if (step > p->hr_step_max_ms) p->hr_step_max_ms = step; }
+    }
+    uint64_t guest = frame_pacer_deadline(&p->pacer, ready);
+    double guest_period = (double)p->frequency * 896040.0 / 53693175.0;
+    uint64_t display_period = (uint64_t)((double)p->frequency / rate);
+    presentation_clock_begin(&p->clock, p->frequency, rate, guest);
+    uint64_t at; double phase; int shown = 0;
+    while (presentation_clock_next(&p->clock, guest, guest_period, &at, &phase)) {
+        uint64_t now = SDL_GetPerformanceCounter();
+        if (now > at && now - at > display_period) { ++p->hr_dropped; continue; }   /* never a burst */
+        int n = lunar_video_layers(phase, L, LUNAR_LAYER_SLOTS, width, height);
+        if (n <= 0 || !draw_layers(p, L, n, width, height)) break;
+        genesis_host_wait_until(at, p->frequency);      /* precise: 240 Hz slots are 4.17 ms */
+        now = SDL_GetPerformanceCounter();
+        if (now > at) {
+            double late = (double)(now - at) * 1000.0 / (double)p->frequency;
+            if (late > 1.0) ++p->hr_late;
+            if (late > p->hr_late_max_ms) p->hr_late_max_ms = late;
+        }
+        SDL_RenderPresent(p->renderer);
+        ++shown; ++p->hr_pictures;
+    }
+    if (!shown) {                                                /* everything was overdue: show the frame now */
+        int n = lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height);
+        if (n <= 0 || !draw_layers(p, L, n, width, height)) return 0;
+        SDL_RenderPresent(p->renderer);
+        ++p->hr_pictures;
+    }
+    ++p->hr_frames;
+    p->hr_return_at = SDL_GetPerformanceCounter();
+    if (p->hr_log && p->hr_pictures - p->hr_log_pictures >= 1200) {
+        p->hr_log_pictures = (unsigned)p->hr_pictures;
+        fprintf(stderr, "[LUNAR-PRESENT] %.2f Hz: layered frames %llu, pictures %llu, dropped %llu, late>1ms %llu "
+                "(max %.2f ms), game step avg %.2f ms max %.2f ms\n", rate, p->hr_frames, p->hr_pictures,
+                p->hr_dropped, p->hr_late, p->hr_late_max_ms,
+                p->hr_steps ? p->hr_step_sum_ms / p->hr_steps : 0.0, p->hr_step_max_ms);
+        p->hr_late_max_ms = p->hr_step_max_ms = 0.0;
+    }
+    return 1;
+}
+
+int segacd_presentation_present(SegaCDPresentation *presentation,
+                                const uint32_t *pixels, int width, int height,
+                                int source_pitch_bytes) {
+    size_t row_bytes;
+    size_t count;
+#if !GENESIS_FINAL_PIXEL_PIPELINE
+    int y;
+#endif
+    if (!presentation || !pixels || width <= 0 || height <= 0 ||
+        width > INT_MAX / (int)sizeof(uint32_t))
+        return 0;
+    row_bytes = (size_t)width * sizeof(uint32_t);
+    if (source_pitch_bytes < 0 || (size_t)source_pitch_bytes < row_bytes ||
+        (size_t)height > SIZE_MAX / (size_t)width ||
+        (source_pitch_bytes > 0 && (size_t)height >
+             SIZE_MAX / (size_t)source_pitch_bytes))
+        return 0;
+    count = (size_t)width * (size_t)height;
+    if (count > SIZE_MAX / sizeof(uint32_t))return 0;
+    const void *upload_pixels=pixels;
+    int upload_pitch=source_pitch_bytes;
+    int ui_open=segacd_presentation_ui_is_open(presentation->ui);
+    if(presentation->high_refresh&&presentation->running&&!ui_open&&!presentation->hd_requested&&
+       !presentation->settings.linear_filter&&present_layered(presentation,width,height))
+        return 1;   /* width/height stay those of the ordinary texture */
+    presentation->hr_return_at=0;
+#if GENESIS_FINAL_PIXEL_PIPELINE
+    int stage=ui_open || (source_pitch_bytes&3);
+    if(stage && !ensure_frame_capacity(presentation,count))return 0;
+    GenesisPixelView frame;
+    if(!genesis_frame_pixels(&frame,pixels,source_pitch_bytes,presentation->frame_copy,
+            presentation->frame_capacity*sizeof(uint32_t),width*4,width,height,width,height,
+            stage,NULL,NULL))return 0;
+    if(ui_open)segacd_presentation_ui_render_argb8888(presentation->ui,
+        (void *)frame.pixels,width,height,frame.pitch_bytes);
+    upload_pixels=frame.pixels;upload_pitch=frame.pitch_bytes;
+#else
+    if(!ensure_frame_capacity(presentation,count))return 0;
+    for (y = 0; y < height; ++y) {
+        const uint8_t *source_row = (const uint8_t *)pixels +
+                                    (size_t)y * (size_t)source_pitch_bytes;
+        memcpy(presentation->frame_copy + (size_t)y * (size_t)width,
+               source_row, row_bytes);
+    }
+    segacd_presentation_ui_render_argb8888(presentation->ui,
+                                           presentation->frame_copy, width,
+                                           height, width * (int)sizeof(uint32_t));
+    upload_pixels=presentation->frame_copy;upload_pitch=width*(int)sizeof(uint32_t);
+#endif
+    if (!ensure_texture(presentation, width, height)) return 0;
+    SDL_Texture *frame_texture=presentation->texture;
+    if(presentation->hd_requested&&presentation->native_jobs&&!ui_open){
+        if(!presentation->hd_checked){presentation->hd_gpu=genesis_hd_gpu_create(presentation->renderer,presentation->texture);presentation->hd_checked=1;}
+        const GVDPRasterFrame *jobs=gvdp_hd_acquire();
+        if(jobs&&jobs->width==(unsigned)width&&jobs->height==(unsigned)height){
+            SDL_Texture *enhanced=genesis_hd_gpu_render(presentation->hd_gpu,jobs,presentation->internal_scale,NULL);
+            if(enhanced){
+#if SDL_VERSION_ATLEAST(2,0,12)
+                SDL_SetTextureScaleMode(enhanced,presentation->settings.linear_filter?SDL_ScaleModeLinear:SDL_ScaleModeNearest);
+#endif
+                frame_texture=enhanced;
+            }
+        }
+        if(jobs)gvdp_hd_release(jobs);
+    }
+    if (frame_texture==presentation->texture&&SDL_UpdateTexture(presentation->texture, NULL, upload_pixels,
+                          upload_pitch) != 0)
+        return 0;
+    SDL_RenderSetLogicalSize(presentation->renderer, width, height);
+    if (SDL_RenderClear(presentation->renderer) != 0) return 0;
+    if (SDL_RenderCopy(presentation->renderer, frame_texture, NULL,
+                       NULL) != 0)
+        return 0;
+    uint64_t ready = presentation->running ? SDL_GetPerformanceCounter() : 0;
+    uint64_t deadline = 0;
+    /* High refresh on, but this is a battle/movie/menu/title picture (no layers): the same
+     * picture goes out on every display-clock slot of this game frame (exactly like the map
+     * path, so ~4 per frame at 240 Hz), keeping a steady display-rate signal (no
+     * variable-refresh swings between maps and battles). Nothing changes on screen. */
+    double repeat_rate = (presentation->running && presentation->high_refresh && !ui_open && !presentation->fast)
+                         ? display_rate(presentation) : 0.0;
+    if (repeat_rate >= 70.0) {
+        deadline = frame_pacer_deadline(&presentation->pacer, ready);
+        double guest_period = (double)presentation->frequency * 896040.0 / 53693175.0;
+        uint64_t display_period = (uint64_t)((double)presentation->frequency / repeat_rate);
+        presentation_clock_begin(&presentation->clock, presentation->frequency, repeat_rate, deadline);
+        uint64_t at; double phase; int shown = 0;
+        while (presentation_clock_next(&presentation->clock, deadline, guest_period, &at, &phase)) {
+            uint64_t now = SDL_GetPerformanceCounter();
+            if (now > at && now - at > display_period) continue;
+            if (shown && (SDL_RenderClear(presentation->renderer) != 0 ||
+                          SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0)) break;
+            genesis_host_wait_until(at, presentation->frequency);
+            SDL_RenderPresent(presentation->renderer);
+            ++shown; ++presentation->hr_repeats;
+        }
+        if (!shown) SDL_RenderPresent(presentation->renderer);
+        presentation->width = width;
+        presentation->height = height;
+        return 1;
+    }
+    if (presentation->running) {
+        deadline = frame_pacer_deadline(&presentation->pacer, ready);
+        genesis_host_park_until(deadline, presentation->frequency);
+    }
+    uint64_t submit = presentation->timing ? SDL_GetPerformanceCounter() : 0;
+    SDL_RenderPresent(presentation->renderer);
+    if (presentation->timing && presentation->running &&
+        presentation->timing_count < SEGACD_PRESENT_SAMPLES) {
+        SegaCDPresentSample *s = &presentation->timing[presentation->timing_count++];
+        s->ready = ready; s->deadline = deadline; s->submit = submit;
+        s->complete = SDL_GetPerformanceCounter();
+    }
+    presentation->width = width;
+    presentation->height = height;
+    return 1;
+}

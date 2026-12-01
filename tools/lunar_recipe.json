@@ -1,0 +1,93 @@
+{
+  "schema": "LunarOwnedNativeRecipe0",
+  "title": "Vay (USA), Sega CD BIOS US 1.10",
+  "inputs": {
+    "bios_sha256": "807384678ef259494d943eddb6954dfc7069693d0dde0c424e2028488d88e81a",
+    "disc_track01_sha256": "b16eb98f5e7ff86567435ed8599d297e9b8ca09c63b70c51b8c11af0da90c288"
+  },
+  "notes": [
+    "Frames are NTSC video frames; deadlines are Sub-CPU clocks (12.5 MHz, ~208,333 per frame).",
+    "Pad masks: Up 01 Down 02 Left 04 Right 08 B 10 C 20 A 40 Start 80.",
+    "backup kinds: fill (byte) | file (DEV ONLY, path relative to LunarRecomp, checked by sha256) | profile (backup-ram.bin of an earlier profile).",
+    "Release recipes must not depend on 'file' backups: replace them with a BIOS-format profile + scripted New Game."
+  ],
+  "capture_profiles": [
+    {
+      "id": "z80-prestart",
+      "comment": "Power-on: Z80 runs from sound RAM before any driver is loaded (Sonic CD's z80-prestart-ff equivalent)",
+      "subclock_deadline": 12500000,
+      "backup": {
+        "kind": "fill",
+        "value": 255
+      },
+      "snapshot_frames": [
+        1,
+        2,
+        5,
+        10,
+        20,
+        26,
+        30,
+        45,
+        58
+      ]
+    },
+    {
+      "id": "boot-early",
+      "comment": "Power-on to frame 300 every 5 frames: BIOS RAM vectors and the Sub BIOS while the Sub CPU starts (~frame 66)",
+      "subclock_deadline": 63000000,
+      "backup": {
+        "kind": "fill",
+        "value": 255
+      },
+      "snapshot_frames": "range:5:300:5"
+    },
+    {
+      "id": "bios-panel",
+      "comment": "Buttons and directions pressed at the BIOS screen (frames 200-640), then Start. The BIOS installs other Main jump-table handlers ($FFFDA8...) when buttons are pressed (user's PS4 X crash at frame 299; Sonic CD has bios_panel_fda8 captures).",
+      "subclock_deadline": 300000000,
+      "backup": {
+        "kind": "fill",
+        "value": 255
+      },
+      "snapshot_frames": "range:150:1380:20",
+      "pads": "200:6:0x01,224:6:0x02,248:6:0x04,272:6:0x08,296:6:0x10,320:6:0x20,344:6:0x40,368:6:0x10,392:6:0x40,416:6:0x20,440:6:0x08,464:6:0x04,488:6:0x02,512:6:0x01,536:6:0x10,560:6:0x10,584:6:0x40,608:6:0x20,692:10:0x80"
+    },
+    {
+      "id": "boot-unformatted",
+      "comment": "BIOS, license, logo (TITLE.TSK), opening movie, title (TITLE2.TSK), Start -> 'not formatted' -> BIOS CD player",
+      "subclock_deadline": 2100000000,
+      "backup": {
+        "kind": "fill",
+        "value": 255
+      },
+      "snapshot_frames": "range:300:9900:300",
+      "pads": "8400:10:0x80"
+    },
+    {
+      "id": "dev-newgame",
+      "comment": "DEV: jgenesis save; title -> file menu -> New Game -> prologue movie",
+      "subclock_deadline": 2500000000,
+      "backup": {
+        "kind": "file",
+        "path": "work/bram/jgenesis-lorath.bram",
+        "sha256": "637a604b52d7003c2c4449b6c4626e77cda40d83160bb5d045c3b58054161047"
+      },
+      "snapshot_frames": "range:8100:11880:60",
+      "pads": "8160:10:0x80,8400:10:0x80"
+    },
+    {
+      "id": "dev-continue-field",
+      "comment": "DEV: jgenesis save; Continue LORATH, walk the world map, random battle, attack",
+      "subclock_deadline": 2500000000,
+      "backup": {
+        "kind": "file",
+        "path": "work/bram/jgenesis-lorath.bram",
+        "sha256": "637a604b52d7003c2c4449b6c4626e77cda40d83160bb5d045c3b58054161047"
+      },
+      "snapshot_frames": "range:8100:11880:60",
+      "pads": "8160:10:0x80,8300:6:0x02,8400:10:0x80,10000:60:0x08,10200:60:0x02,10400:60:0x04,10600:60:0x01,11000:8:0x40,11300:8:0x10"
+    }
+  ],
+  "images": []
+}

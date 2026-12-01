@@ -1,0 +1,83 @@
+diff --git a/runner/cd/audio_native.c b/runner/cd/audio_native.c
+index a6e26c5..3b1129f 100644
+--- a/runner/cd/audio_native.c
++++ b/runner/cd/audio_native.c
+@@ -529,3 +529,60 @@ void segacd_native_audio_get_stats(const SegaCDNativeAudio *audio,SegaCDNativeAu
+     memset(out,0,sizeof *out);
+     if(audio)*out=audio->stats;
+ }
++
++/* Same-build snapshot (LunarRecomp save states). Host bindings stay live: event
++ * storage, slot pointers (saved as slot numbers), host-audio ownership and the
++ * span trace. The mixer has no pointers; its extra-source binding refers to
++ * this same object, which a load overwrites in place. */
++typedef struct {
++    uint32_t magic,pending_slot,current_slot,reserved;
++    uint64_t event_count;
++} NativeAudioTrailer;
++enum { NATIVE_AUDIO_STATE_MAGIC=0x53414e56u };
++static SegaCDNativeAudio native_audio_scratch;
++size_t segacd_native_audio_save(const SegaCDNativeAudio *audio,void *dst,size_t cap)
++{
++    if(!audio)return 0;
++    size_t events=audio->event_count*sizeof(*audio->event);
++    size_t need=sizeof(SegaCDNativeAudio)+sizeof(NativeAudioTrailer)+events;
++    if(!dst)return need;
++    if(cap<need)return 0;
++    SegaCDNativeAudio *s=&native_audio_scratch;
++    memcpy(s,audio,sizeof *s);
++    s->event=NULL;s->pending_fm=s->pending_psg=s->current_fm=s->current_psg=NULL;
++    s->owns_host_audio=0;s->registered=0;s->trace_spans=0;
++    memset(s->owned_spans,0,sizeof s->owned_spans);memset(s->owned_frames,0,sizeof s->owned_frames);
++    memset(s->constant_spans,0,sizeof s->constant_spans);memset(s->constant_frames,0,sizeof s->constant_frames);
++    NativeAudioTrailer t;memset(&t,0,sizeof t);
++    t.magic=NATIVE_AUDIO_STATE_MAGIC;
++    t.pending_slot=audio->pending_fm==audio->fm_slot[1];
++    t.current_slot=audio->current_fm==audio->fm_slot[1];
++    t.event_count=audio->event_count;
++    uint8_t *p=(uint8_t *)dst;
++    memcpy(p,s,sizeof *s);p+=sizeof *s;
++    memcpy(p,&t,sizeof t);p+=sizeof t;
++    if(events)memcpy(p,audio->event,events);
++    return need;
++}
++int segacd_native_audio_load(SegaCDNativeAudio *audio,const void *src,size_t bytes)
++{
++    if(!audio||!src||bytes<sizeof(SegaCDNativeAudio)+sizeof(NativeAudioTrailer))return 0;
++    const uint8_t *p=(const uint8_t *)src;
++    NativeAudioTrailer t;memcpy(&t,p+sizeof(SegaCDNativeAudio),sizeof t);
++    if(t.magic!=NATIVE_AUDIO_STATE_MAGIC||t.pending_slot>1||t.current_slot>1||
++       t.pending_slot==t.current_slot||t.event_count>NATIVE_EVENT_CAPACITY||
++       bytes!=sizeof(SegaCDNativeAudio)+sizeof t+(size_t)t.event_count*sizeof(*audio->event))return 0;
++    SegaCDNativeAudio *s=&native_audio_scratch;
++    memcpy(s,p,sizeof *s);
++    if(s->event_count!=t.event_count)return 0;
++    s->event=audio->event;
++    s->owns_host_audio=audio->owns_host_audio;s->registered=audio->registered;s->trace_spans=audio->trace_spans;
++    memcpy(s->owned_spans,audio->owned_spans,sizeof s->owned_spans);memcpy(s->owned_frames,audio->owned_frames,sizeof s->owned_frames);
++    memcpy(s->constant_spans,audio->constant_spans,sizeof s->constant_spans);
++    memcpy(s->constant_frames,audio->constant_frames,sizeof s->constant_frames);
++    memcpy(audio,s,sizeof *audio);
++    audio->pending_fm=audio->fm_slot[t.pending_slot];audio->pending_psg=audio->psg_slot[t.pending_slot];
++    audio->current_fm=audio->fm_slot[t.current_slot];audio->current_psg=audio->psg_slot[t.current_slot];
++    if(t.event_count)memcpy(audio->event,p+sizeof *s+sizeof t,(size_t)t.event_count*sizeof(*audio->event));
++    return 1;
++}
+diff --git a/runner/cd/audio_native.h b/runner/cd/audio_native.h
+index b6579e4..6be3152 100644
+--- a/runner/cd/audio_native.h
++++ b/runner/cd/audio_native.h
+@@ -86,5 +86,13 @@ SegaCDNativeAudioResult segacd_native_audio_finish_frame(SegaCDNativeAudio *,
+ SegaCDNativeAudioResult segacd_native_audio_flush_pending(SegaCDNativeAudio *,
+                                                          int realtime);
+ void segacd_native_audio_get_stats(const SegaCDNativeAudio *,SegaCDNativeAudioStats *);
++/* Same-build snapshot of this pipeline between completed frames (after
++ * finish_frame): deferred events, rendered clock frontier, the held lookahead
++ * frame, mixer queues/window and statistics. Raw layout, private to this exact
++ * build; the FM/PSG cores are saved separately (ym2612/psg_save_state).
++ * save: dst NULL -> bytes needed; else bytes written (0 = cap too small).
++ * load: validates first and changes nothing on failure (returns 0). */
++size_t segacd_native_audio_save(const SegaCDNativeAudio *,void *dst,size_t cap);
++int segacd_native_audio_load(SegaCDNativeAudio *,const void *src,size_t bytes);
+ 
+ #endif
