@@ -1,0 +1,34 @@
+# Lunar: Eternal Blue (Sega CD) recomp -- handoff (Dec 1 2026, end of day 1)
+
+Plan: ~/Projects/LunarEternalBlue_SegaCD_recomp_plan.txt. Full diary: notes.txt (read the
+end first). Template: ~/Projects/VayRecomp (v0.2.0).
+
+## Where we are
+- Phase 0 done (inputs, hashes, work/lunar.sgcd). Phase 1 done (repo from the Vay template,
+  engine submodules @73c9508, Vay gameplay mods off, high refresh off).
+- Phase 2 in progress: native build plays BIOS -> license -> Working Designs -> opening movie
+  (music + voice) -> title -> START -> movie -> cave -> stops ~30 s later while Ruby talks to
+  Hiro (Sub $14270, self-modifying code in ASTART; notes.txt "play1").
+- Engine patches (patches/, applied by tools/lunar_engine_patches.sh): savestate, wordram2m
+  (NEW: Main CPU access to 2M Word RAM it doesn't own = dropped, not stalled), probe.
+- Code map (measured): SP @Sub 6000, ASTART @Sub 10000 (game), PCMDRV @Sub EE00, L2DEMO
+  @Sub 30000, IDATA entries 14-15 @Sub Word RAM 8502C (field program), BSTART @Main FF0000
+  (+ Word RAM 200000), MAINMUS @FF4200, IDATA entry 4 @FF6500, Main loader blocks
+  (L2DEMO/C00A/M1A.GRP/M20.GRP) @200000 + FF8000, M62C.COM = Z80.
+
+## The loop (user runs, fish)
+  python3 tools/lunar_generate.py generate; and python3 tools/lunar_generate.py build
+  cp -f work/bram/blank.brm build/native/runtime/lunar.brm      # or keep an in-game save
+  ./build/native/runtime/LunarRecomp --bios "Sega CD (U) - Model 1 v1.10 (1992).bin" \
+      --disc work/lunar.sgcd --dump work/measure/stopN > work/measure/playN.txt 2>&1
+  Start skips the opening; START at the title = New Game.
+  On a stop: read the stop line in playN.txt, find the PC's bytes in work/measure/stopN/*.bin,
+  locate them in work/extract/* (disc files), add a static image in lunar_generate.py.
+
+## Next step
+  Self-modifying code at Sub $14270 (ASTART+$4270): read how d0 is built before
+  move.w d0,$14270 at $1425C, generate variant images for every possible opcode word; scan
+  ASTART's other changed runs (stop2 dump vs the file) for more patched code.
+## Later
+  Release-safe capture profile for New Game (scripted pads), in-game save backups per area,
+  Phase 3 checks vs jgenesis, then Phase 4-7 per the plan.

@@ -187,3 +187,26 @@ native2 (Dec 1, with the loader images): 6000 frames ALL NATIVE, no stop (native
   FM/PSG "Audio events" = 26,272 in both native1 (1812 f) and native2 (6000 f): no FM/PSG
   writes after ~f1800 -> opening music/voice is PCM streaming (RP200.PCM per CUT_INFO), not
   counted in that line. Needs a listening check vs jgenesis.
+
+## First play (Dec 1): opening movie -> cave stop
+look1 (user, windowed + sound): opening plays natively WITH music + narration (PCM streams OK),
+  story text clean (the probe's doubled lines = mid-scroll snapshots, not a bug). Start skips
+  the opening to the title. START (New Game) -> movie -> at "Oh no, Lunar" -> cut to Hiro and
+  Ruby's cave: "Native execution stopped result=1 cpu=1 sub=089A12" (frame 35,951 / 25,974 /
+  25,778 in three runs = repeatable). Commit 01f94da before this.
+--dump needed its folder to exist (my mistake, one wasted replay) -> standalone.c dump_state
+  now mkdirs it.
+stop1 dump: Sub Word RAM (2M) +$9A12 = IDATA.BIN +$1EA96. Matching region Sub $85768-$8A607 =
+  IDATA $1A7EC-$1F68B (219 differing bytes = variables). IDATA table (17 longs): ... e14 $1A0B0,
+  e15 $1A8CA, end $1F68C. Word offset = IDATA offset - $15084 -> entries 14-15 at Sub $8502C.
+  Entry 15 (19.9 KB) = Sub field program (absolute Word RAM refs, e.g. lea $828E8,a6).
+  -> static image lunar_idata_e14_15 @Sub $8502C (21,980 B, every-word).
+play1 (with lunar_idata_e14_15): PAST the cave cut; stop ~30 s later while Ruby talks to Hiro:
+  "Native execution stopped result=1 cpu=1 sub=014270" frame 28,517 (dump work/measure/stop2).
+  Sub $14270 = ASTART+$4270 = SELF-MODIFYING CODE: ASTART at $1425C does
+  move.w d0,$00014270 (33C0 0001 4270) -> writes an opcode word into its own next code.
+  File word at +$4270 = 0000, RAM = 1E31 (move.b (d8,a1,Xn),d7 family). ASTART differs from the
+  file in 350 bytes / 54 runs overall (mostly variables; check which are code patches).
+  NEXT: read the code before $1425C (how d0 is built: a table of opcode words?), list every
+  possible value, and add variant images for $14270 (like Vay's patched-immediate images).
+  Also check the other 53 changed runs in ASTART for more self-modifying spots.

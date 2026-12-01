@@ -274,7 +274,12 @@ def static_images(bios: bytes) -> list[dict]:
             ("MAIN", "lunar_bstart", 0xFF0000, iso_file("BSTART.BIN"), "BSTART.BIN copied to Main RAM $FF0000 (resident Main program)"),
             ("MAIN", "lunar_mainmus", 0xFF4200, iso_file("MAINMUS.BIN"), "MAINMUS.BIN, Main-side sound/Z80 loader"),
             ("SUB", "lunar_pcmdrv", 0x00EE00, iso_file("PCMDRV.BIN"), "PCMDRV.BIN, Sub PCM driver (measured at $EE00)"),
-            ("MAIN", "lunar_idata_ff6500", 0xFF6500, iso_file("IDATA.BIN")[0xA56A:0xAD12], "IDATA.BIN entry $A56A-$AD12 (container table entry 4), copied to $FF6500")]
+            ("MAIN", "lunar_idata_ff6500", 0xFF6500, iso_file("IDATA.BIN")[0xA56A:0xAD12], "IDATA.BIN entry $A56A-$AD12 (container table entry 4), copied to $FF6500"),
+            # measured Dec 1 (native stop sub=$89A12 at the cave after the opening movie, --dump
+            # word-ram.bin): IDATA entries 14-15 ($1A0B0-$1F68C) sit in Word RAM 2M at Sub
+            # $8502C-$8A607 (IDATA offset - $15084); entry 15 = Sub field program (absolute refs
+            # like lea $828E8,a6 -> fixed load address).
+            ("SUB", "lunar_idata_e14_15", 0x08502C, iso_file("IDATA.BIN")[0x1A0B0:0x1F68C], "IDATA.BIN entries 14-15 in Sub Word RAM 2M at $8502C (field program)")]
     rows += main_loader_rows()
     out = []
     for cpu, prefix, base, data, why in rows:
