@@ -210,3 +210,70 @@ play1 (with lunar_idata_e14_15): PAST the cave cut; stop ~30 s later while Ruby 
   NEXT: read the code before $1425C (how d0 is built: a table of opcode words?), list every
   possible value, and add variant images for $14270 (like Vay's patched-immediate images).
   Also check the other 53 changed runs in ASTART for more self-modifying spots.
+
+## Dec 2: ASTART self-modifying code (stop sub=$14270)
+Scan of ASTART for absolute writes into its own range: 420, almost all to its variable area
+  $2E4xx-$2E9xx; 10 write INTO CODE (opcode patches), each "ori.w #C,d0; move.w d0,<site>":
+  $14214/$14270/$142CC C=$0E31, $14242/$1429C/$142FC C=$0C31, $1455C/$145EA C=$0386,
+  $1458A/$145BA C=$0387 (file word at each site = 0000).
+d0 = mode word from operand slot table $2E6E8 (16 x {long addr, word mode, word shift}; zero
+  on disc, filled at run time). Only writers ($14A20-$14B1E): move.l a0,(a1)+; move.l
+  #$10000000/#$30000001/#$20000002,(a1)+ -> mode $1000/$3000/$2000 = move size byte/word/long
+  (shift 0/1/2). Script-interpreter operand access: e.g. $1E31 = move.b (d8,a1,Xn),d7.
+  (Other slot values in the dump, 4101/FFFF, come from code using slots as plain variables.)
+-> astart_smc_images(): 3 variant images of ASTART $14200-$14600 (byte/word/long), all 10 sites
+   set to mode|C, roots = the 10 sites only. Generator checks each site's writer bytes.
+play2 (with smc images): past $14270 (f29,810 vs 28,517); stop sub=$1150E (dump stop3):
+  file B250 (cmp.w (a0),d1), RAM B210 (cmp.b): writer move.b $6C(a6),$1150F (13EE, missed by
+  the first scan which only looked at move Dn,abs.l).
+Thorough scan (every abs.l ref into ASTART code $10000-$2D000, excluding jsr/jmp/lea/pea and
+  misparsed immediates): code writers = the 10 operand sites; $114FE/$1151A/$11522 (compare
+  command); $101C6/$101D6 (jump targets from BIOS vectors $5F78/$5F36, fixed per BIOS); $10564-78
+  (move.l #$EE14 into longs = PCMDRV address, constant). The fixed ones are covered by snapshots.
+Compare command fields (writers $13DE2-$13EA4): $6C = #$10/#$50/#$90 -> $1150E B210/B250/B290;
+  $6D = #$14/#$34/#$24 -> $11532 1410/3410/2410; $6A = ((script byte & $80) rol 1) | $66 ->
+  $11538 6600 bne.w / 6700 beq.w.
+-> astart_cmp_images(): 3 images of $11500-$11540 (byte/word/long + bne), roots = 3 sites.
+Same scan of the other code: IDATA field program, L2DEMO Main part, PCMDRV, MAINMUS, IDATA e4:
+  none. BSTART $FF0094 patches a jump target from a RAM vector (fixed, captured). L2DEMO Sub:
+  writes its variables at $32F80-$32FDC and move.w #1,$30000 (overwrites its own first
+  instruction = a "done" flag after init, not executed again) -> nothing to add.
+
+## Dec 2: Z80 self-patch (stop while saving)
+play3: through ALL the opening cutscenes into control; pressing the save button -> stop at
+  frame 47,274: "cpu=0 main=FF062A ... Z80=0397 miss=0397" = the Z80 missed (cpu= is just the
+  last 68000). Dump stop4.
+M62C.COM (Z80 driver) $0390: and $0F; add a,a; add a,$87; ld ($0399),a; ... $0397 ld iy,($00xx);
+  jp (iy) -> 16-entry jump table, operand byte $0399 = $87+2k (disc $87, saving used $91).
+  Only code self-patch in M62C (ld (nn) scan; $0011-$0018 and $071E/$0720 are variables).
+Z80 catalog = base + max 8 full-RAM variants (SmsRecomp hard limit); 16 values don't fit.
+  SmsRecomp emits a LIVE operand when all variants at a PC have the same shape, but
+  z80-recomp-core's live list had LD HL,(nn) etc., not LD IX/IY,(nn).
+-> patches/z80-recomp-core-live-index.patch (nested repo external/segacdrecomp/external/
+   segagenesisrecomp/external/z80-recomp-core, src/z80_codegen.c emit_flat_live_operands):
+   DD/FD 22/2A with live nn (R+2, pc+4, cyc_base, wz=nn+1). lunar_engine_patches.sh applies it.
+-> lunar_generate.py: keeps one real M62C snapshot ($87) in the Z80 picks and adds a synthetic
+   copy with $0399=$89 (work/gen/z80-synth/) -> same shape -> live operand covers all 16.
+play4: SAME stop (Z80=0397, opening the in-game menu = menu sound; O on the PS4 pad opens the
+  menu, which is right). Cause: SmsRecomp used the live operand only if ALL alternatives at a PC
+  had one shape; $0397 had 4 (BIOS-phase snapshots hold other code there, e.g. set 4,(ix+d)) ->
+  exact matches only. MY OVERSIGHT.
+-> patches/z80-frontend-live-groups.patch (external/z80-frontend recompiler/src/code_generator.c,
+   file has CRLF line ends: keep them!): group alternatives by shape; a group of 2+ gets one
+   live case, the rest exact cases. Applied by lunar_engine_patches.sh ("z80 live-groups").
+VERIFIED ON THE VM before the user's build: SmsRecomp compiled with gcc (~/scratch/sms), run via
+  z80_native_generate.generate on the same 9 sources -> case 0x0397: exact DD CB.. case, then
+  "if FD 2A: nn = sms_read16(0x0399); s->iy = sms_read16(nn)" (live), then the nop case.
+  Tip: this VM check (gcc build + generate in ~/scratch) avoids a user round trip for Z80 fixes.
+play5 (Dec 2, with both Z80 patches): NO STOP. 109,251 frames (~30 min), user quit normally;
+  native only (floor 0/0), audioFaults 0. Menu (O on the PS4 pad), saving (2 save files),
+  Gramps joins, Blue Spire entered and saved inside.
+  Backup: work/bram/blue-spire-5272d080dd00.brm (4 files, 67 free blocks, like jgenesis).
+  To resume: cp work/bram/blue-spire-5272d080dd00.brm build/native/runtime/lunar.brm
+
+## Coverage (native, strict runner)
+  BIOS screen + disc boot ............ OK
+  License, Working Designs, opening movie (music + voice), title ... OK
+  New Game -> movie -> cave, Ruby/Hiro talk (script interpreter SMC) ... OK
+  Field control, menu, save (Z80 jump-table SMC) ... OK
+  Gramps joins, Blue Spire (entered, saved inside) ... OK  <- tested up to here (Dec 2)

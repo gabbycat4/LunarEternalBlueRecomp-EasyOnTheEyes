@@ -25,10 +25,17 @@ end first). Template: ~/Projects/VayRecomp (v0.2.0).
   On a stop: read the stop line in playN.txt, find the PC's bytes in work/measure/stopN/*.bin,
   locate them in work/extract/* (disc files), add a static image in lunar_generate.py.
 
+## Status Dec 2
+  Native play reaches the Blue Spire with Gramps (saved inside) with no stop after these fixes:
+  ASTART self-modifying code (10 operand sites + compare command: variant images), Z80 driver
+  self-patch at $0397 (2 Z80 generator patches: live LD IY,(nn) + live groups). Coverage list at
+  the end of notes.txt. Save backup: work/bram/blue-spire-5272d080dd00.brm.
+
 ## Next step
-  Self-modifying code at Sub $14270 (ASTART+$4270): read how d0 is built before
-  move.w d0,$14270 at $1425C, generate variant images for every possible opcode word; scan
-  ASTART's other changed runs (stop2 dump vs the file) for more patched code.
+  Keep playing from the backup save (copy it to build/native/runtime/lunar.brm), run with
+  --dump work/measure/stopN; every stop -> find the bytes, add an image / variant, rebuild.
+  Z80 fixes can be checked on the VM first (gcc-built SmsRecomp in ~/scratch, notes.txt).
+  Back up lunar.brm after each new area (work/bram/<area>-<sha>.brm).
 ## Later
   Release-safe capture profile for New Game (scripted pads), in-game save backups per area,
   Phase 3 checks vs jgenesis, then Phase 4-7 per the plan.

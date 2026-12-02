@@ -1,0 +1,44 @@
+diff --git a/recompiler/src/code_generator.c b/recompiler/src/code_generator.c
+index 668d65b..20906db 100644
+--- a/recompiler/src/code_generator.c
++++ b/recompiler/src/code_generator.c
+@@ -690,18 +690,28 @@ void cg_emit_flat_step(const SmsRom *rom, const GameConfig *cfg,
+          * bytes. A different revision, incomplete upload, or uncaptured
+          * self-modified instruction takes the host's explicit interpreter
+          * fallback. Matching paths perform no runtime opcode decode. */
+-        bool same_shape = true;
+-        for (int u = 1; u < unique_count; ++u) {
+-            if (decoded[u].prefix != decoded[0].prefix ||
+-                decoded[u].opcode != decoded[0].opcode ||
+-                decoded[u].length != decoded[0].length) {
+-                same_shape = false;
+-                break;
++        /* LunarRecomp patch (patches/z80-frontend-live-groups.patch): group the alternatives
++         * by shape (prefix, opcode, length). A group of 2+ same-shape forms gets ONE live-
++         * operand case when supported (covers every operand value, e.g. Lunar's driver
++         * patching "ld iy,($00xx)" at $0397), even if other snapshots hold different code
++         * at this PC; everything else keeps its exact byte-guarded case. */
++        bool done[9] = {false};
++        for (int u = 0; u < unique_count; ++u) {
++            if (done[u]) continue;
++            int members = 0;
++            for (int w = u; w < unique_count; ++w)
++                if (!done[w] && decoded[w].prefix == decoded[u].prefix &&
++                    decoded[w].opcode == decoded[u].opcode &&
++                    decoded[w].length == decoded[u].length) members++;
++            if (members > 1 && emit_flat_live_operands(o, scratch, &decoded[u], addr)) {
++                for (int w = u; w < unique_count; ++w)
++                    if (decoded[w].prefix == decoded[u].prefix &&
++                        decoded[w].opcode == decoded[u].opcode &&
++                        decoded[w].length == decoded[u].length) done[w] = true;
++                continue;
+             }
+-        }
+-        if (!(same_shape && emit_flat_live_operands(o, scratch, &decoded[0], addr))) {
+-            for (int u = 0; u < unique_count; ++u)
+-                emit_flat_match(o, scratch, &decoded[u], addr);
++            emit_flat_match(o, scratch, &decoded[u], addr);
++            done[u] = true;
+         }
+         fprintf(o, "        sms_dispatch_miss(0x%04X);\n        return;\n    }\n", addr);
+         emitted++;

@@ -281,12 +281,76 @@ def static_images(bios: bytes) -> list[dict]:
             # like lea $828E8,a6 -> fixed load address).
             ("SUB", "lunar_idata_e14_15", 0x08502C, iso_file("IDATA.BIN")[0x1A0B0:0x1F68C], "IDATA.BIN entries 14-15 in Sub Word RAM 2M at $8502C (field program)")]
     rows += main_loader_rows()
-    out = []
+    out = astart_smc_images(iso_file("ASTART.BIN")) + astart_cmp_images(iso_file("ASTART.BIN"))
     for cpu, prefix, base, data, why in rows:
         if len(data) & 1:
             data = data[:-1]
         out.append({"cpu": cpu, "prefix": prefix, "base": base, "data": data, "roots": EVERY_WORD,
                     "source": why})
+    return out
+
+
+# ASTART self-modifying code (measured Dec 2, native stop sub=$14270 in Ruby's first talk, dump
+# work/measure/stop2): a script interpreter writes the opcode of its next instruction:
+#   lea $2E6E8,a0; adda.w d0,a0; movea.l (a0)+,a1; move.w (a0)+,d0; ori.w #C,d0;
+#   move.w d0,<site>   (sites below, C per site).
+# $2E6E8 = 16 operand slots (long address, word mode, word shift); the only writers ($14A20..
+# $14B1E) store the mode as $1000 / $3000 / $2000 = the move size bits (byte / word / long).
+# So every site holds (mode | C) with 3 possible modes: 3 variant images, each the ASTART bytes
+# $14200-$14600 with all sites set to one size; roots = only the sites (guards are per entry,
+# so any mix of sizes at run time is covered).
+ASTART_SMC_SITES = {0x14214: 0x0E31, 0x14242: 0x0C31, 0x14270: 0x0E31, 0x1429C: 0x0C31,
+                    0x142CC: 0x0E31, 0x142FC: 0x0C31, 0x1455C: 0x0386, 0x1458A: 0x0387,
+                    0x145BA: 0x0387, 0x145EA: 0x0386}
+ASTART_SMC_MODES = {"byte": 0x1000, "word": 0x3000, "long": 0x2000}
+
+
+def astart_smc_images(astart: bytes) -> list[dict]:
+    lo, hi = 0x14200, 0x14600
+    for site, c in ASTART_SMC_SITES.items():   # writer ori.w #C,d0 + move.w d0,site shortly before
+        w = site - 0x10000
+        writer = bytes.fromhex("0040") + c.to_bytes(2, "big") + bytes.fromhex("33c0") + site.to_bytes(4, "big")
+        if writer not in astart[w - 0x20:w] or astart[w:w + 2] != b"\0\0":
+            die(f"ASTART self-modifying site ${site:X} is not as measured")
+    out = []
+    for name, mode in ASTART_SMC_MODES.items():
+        data = bytearray(astart[lo - 0x10000:hi - 0x10000])
+        for site, c in ASTART_SMC_SITES.items():
+            data[site - lo:site - lo + 2] = (mode | c).to_bytes(2, "big")
+        out.append({"cpu": "SUB", "prefix": f"lunar_astart_smc_{name}", "base": lo, "data": bytes(data),
+                    "roots": sorted(ASTART_SMC_SITES),
+                    "source": f"ASTART self-modifying opcode sites, move size = {name} (mode ${mode:04X} | C)"})
+    return out
+
+
+# Second self-modifying script command (measured Dec 2, native stop sub=$1150E, dump stop3):
+#   $114FE move.b $6C(a6),$1150F   -> cmp.x (a0),d1  at $1150E: B210 / B250 / B290
+#   $1151A move.b $6D(a6),$11532   -> move.x (a0),d2 at $11532: 1410 / 3410 / 2410
+#   $11522 move.b $6A(a6),$11538   -> bcc.w at $11538: 6600 (bne) / 6700 (beq)
+# Field writers ($13DE2-$13EA4): $6C = #$10/#$50/#$90, $6D = #$14/#$34/#$24 (byte/word/long),
+# $6A = ((script byte & $80) rol 1) | $66. Disc bytes = word + beq (in lunar_astart already).
+ASTART_CMP = {0x1150E: (0xB250, {"byte": 0xB210, "word": 0xB250, "long": 0xB290}),
+              0x11532: (0x3410, {"byte": 0x1410, "word": 0x3410, "long": 0x2410})}
+ASTART_CMP_BRANCH = (0x11538, 0x6700, 0x6600)
+
+
+def astart_cmp_images(astart: bytes) -> list[dict]:
+    lo, hi = 0x11500, 0x11540
+    word = lambda pc: int.from_bytes(astart[pc - 0x10000:pc - 0x10000 + 2], "big")
+    writers = (bytes.fromhex("13ee006c0001150f"), bytes.fromhex("13ee006d00011532"), bytes.fromhex("13ee006a00011538"))
+    if any(w not in astart[0x14F0:0x1530] for w in writers) or \
+            any(word(pc) != orig for pc, (orig, _) in ASTART_CMP.items()) or word(ASTART_CMP_BRANCH[0]) != ASTART_CMP_BRANCH[1]:
+        die("ASTART compare-command self-modifying sites are not as measured")
+    out = []
+    for name in ("byte", "word", "long"):
+        data = bytearray(astart[lo - 0x10000:hi - 0x10000])
+        for pc, (_, variants) in ASTART_CMP.items():
+            data[pc - lo:pc - lo + 2] = variants[name].to_bytes(2, "big")
+        bpc, _, bne = ASTART_CMP_BRANCH
+        data[bpc - lo:bpc - lo + 2] = bne.to_bytes(2, "big")
+        out.append({"cpu": "SUB", "prefix": f"lunar_astart_cmp_{name}", "base": lo, "data": bytes(data),
+                    "roots": sorted(list(ASTART_CMP) + [bpc]),
+                    "source": f"ASTART compare command, size {name} + bne (self-modifying, $1150E/$11532/$11538)"})
     return out
 
 
@@ -695,7 +759,27 @@ def generate(args) -> None:
         step = len(later) / room
         later = [later[int(i * step)] for i in range(room)]
     picks = early + later
-    print(f"Z80 sources: {len(early)} power-on + {len(later)} in-game of {len(z80)} distinct snapshots")
+    # Lunar's Z80 driver (M62C.COM) patches its own "ld iy,($00xx)" at $0397 (operand byte $0399 =
+    # $87 + 2*k, 16-entry jump table; measured Dec 2, stop miss=$0397 while saving). With
+    # patches/z80-recomp-core-live-index.patch the recompiler reads that operand live when it sees
+    # two same-shape forms: keep one real driver snapshot ($87) and add a synthetic copy ($89).
+    m62c = iso_file("M62C.COM")
+    if m62c[0x397:0x39B] != bytes.fromhex("fd2a8700"):
+        die("M62C.COM at $0397 is not ld iy,($0087) as measured")
+    driver = [(h, p) for h, p in z80.items() if p.read_bytes()[:len(m62c)] == m62c]
+    if not driver:
+        die("no captured Z80 snapshot holds the M62C driver (needed for the $0397 live operand)")
+    if driver[0] not in picks:
+        picks[-1] = driver[0]
+    picks = picks[:z80_native_generate.MAX_VARIANTS]          # base + variants: room for the synthetic one
+    if driver[0] not in picks:
+        picks[-1] = driver[0]
+    synth = bytearray(driver[0][1].read_bytes()); synth[0x399] = 0x89
+    synth_path = GEN / "z80-synth" / "m62c_0399_89.bin"; synth_path.parent.mkdir(parents=True, exist_ok=True)
+    synth_path.write_bytes(bytes(synth))
+    picks.append((hashlib.sha256(bytes(synth)).hexdigest(), synth_path))
+    print(f"Z80 sources: {len(early)} power-on + {len(later)} in-game of {len(z80)} distinct snapshots"
+          f" (+ synthetic $0399 operand variant; driver snapshot {driver[0][1].parent.name}/{driver[0][1].name})")
     z80_rows = [{"path": str(p), "sha256": h} for h, p in picks]
     z80_key = {"sources": sorted(h for h, _ in picks), "generator_sha256": sha_file(smsrecomp)}
     z80_out = out / "z80"
