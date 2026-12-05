@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include "lunar_state.h"
 #include "lunar_video.h"
+#include "cdd.h"
 #include "sha256.h"
 #include "audio.h"
 #include "audio/ym2612.h"
@@ -290,6 +291,7 @@ LunarStateResult lunar_state_restore(SegaCDMachine *m, const uint8_t *blob, size
      * in-betweens across a load, drop the speaker queue of the old timeline */
     if (c->media_cancel) c->media_cancel(c->io.media_user);
     lunar_video_cut();
+    segacd_cdd_boost_reset();      /* fast disc: no extra-sector schedule from before the load */
     audio_discard_playback();
     return ok ? LUNAR_STATE_OK : LUNAR_STATE_ERROR;
 }

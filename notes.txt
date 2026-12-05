@@ -474,3 +474,40 @@ battle2 (after the fixes): gameplay not smoothed 1.2% -> of those 121 are ONE bu
   in the battles/field only 1 frame (f4543, 110 px raster change) was held. 128 frames
   accepted with VRAM written mid-frame. Missed refreshes 17 / 12,141, audio 0 faults.
   -> battle fallbacks effectively solved.
+
+## Dec 5: load times (cd1.csv, LUNAR_CD_LOG) + Fast disc loading
+Engine copies the original drive on purpose: seek = 0.1 s + distance, data at 75 sectors/s.
+cd1 (290 s played, ~4 battles + doors): 85.5 s of frozen-screen waits. Per battle: into
+  battle 3.4 s (2.7 s disc), short load 0.4 s, back to the map 6.2 s (~2 s disc, rest = the
+  game's own results/waits). Estimate with instant seek + 8x reads: ~39 s of the 85 s saved.
+Battle music = PCM streamed from the DATA track in chunks paced by the game: seek 6 frames,
+  PLAY ~13 sectors, PAUSE ~10 frames, repeat (every ~0.45 s) -> the game controls the flow,
+  so faster delivery = it just pauses sooner. No "only while frozen" gating needed.
+patches/segacdrecomp-fastdisc.patch (cdd.c/.h, applied by lunar_engine_patches.sh): host
+  globals segacd_cdd_fast_seek (seek done after 1 drive frame) and segacd_cdd_read_boost
+  (N x 75 Hz data-track sectors while PLAY; the 75 Hz status ticks/IRQs unchanged; never two
+  sectors at the same instant; boost reset after a save-state load). NOT in SegaCDDrive ->
+  save states unchanged. F1 Loading -> Fast disc loading: Off / Fast seek / Fast seek + read
+  (4x). Default Off until tested. LUNAR_FAST_DISC=0/1/2. Backups work/*.before-fastdisc,
+  ~/scratch/cdd.c.orig on the VM.
+TEST: battles (music!), doors, a cutscene with voice, save/load, opening movie.
+cd2 (LUNAR_FAST_DISC=2, first version): fast SEEK worked (seek frames per load 27-40 -> 1-4;
+  going into battle felt "really fast"), but fast READ never happened (max 2 sectors/frame,
+  same read frames). BUG: the extra-sector deadline was only stored after a delivery; the
+  engine advances the drive in small steps, so "now + interval" slid forward forever.
+  Fixed: stored as soon as boosting starts. VM harness (~/scratch/cddt/t.c, real cdd.c):
+  boost 1/2/3 -> 75/225/300 sectors per s, any step size (7/1000/40000 cycles), no LBA gaps.
+  Game uses boost 3 = 300/s = 4x. User: no sound issues, save + reload fine (seek only).
+cd3 (boost really on, fixed 4x): FROZE at the Sega logo. Log: normal boot reads LBA 0 and
+  pauses at 4; boosted, the drive ran on to 12, then the BIOS looped seek -3 / read / seek
+  forever (missed headers). A fixed rate is too blunt for the BIOS.
+Fix = BACKPRESSURE: cdc.c counts completed host/DMA transfers (global segacd_cdc_
+  transfers_done, outside SegaCDCdc); cdd.c sends an EXTRA sector only if a transfer
+  completed since the last delivered sector. Header peeks / pre-roll -> 75 Hz as original;
+  real loading -> up to 300/s. VM harness: nothing collected 75/s, every sector collected
+  297/s. Patch now covers cdd.c/.h + cdc.c/.h. Must re-test boot first.
+cd4 (backpressure, level 2): boots fine; user: loading good, music fine, save/reload fine.
+  Frozen waits 29% -> 19% of play time. Per battle: into battle 3.4 -> 2.3 s, back to the
+  map 6.2 -> 5.1 s (rest = the game's own results/waits), short load 0.4 s same; town loads
+  ~half. Up to 4 sectors/frame (BIOS-paced). Missed refreshes 27/25,042, audio 0 faults.
+  -> Fast disc loading default = 2 (Fast seek + read).

@@ -80,3 +80,18 @@ OPEN: left/right still a slight stutter (user not 100% sure). Ruled out with dat
   scaling (square pixels, 4.82 both axes). NEXT: user A/B in F1 while walking left/right,
   one at a time: Pixel-perfect size On / Smooth character motion Off / Smooth fine patterns
   Off / Soften busy floors Off -> which one changes it.
+
+## Dec 5 evening (committed by the user)
+Done today: Medium soften + Gentle start (defaults Light + Gentle start), battles smoothed
+  (mid-frame VRAM writes accepted, pixel check decides: fallbacks 5% -> ~0), Fast disc
+  loading (engine patch segacdrecomp-fastdisc.patch: fast seek + backpressured 4x reads,
+  default ON; frozen waits 29% -> 19% of play time). Tools: LUNAR_CD_LOG=file.csv.
+NEXT SESSION (user, before the plasma TV): CHARACTER MOVEMENT STUTTER while walking, at 240,
+  "more right/left, a bit up/down too" after playing a lot. The camera/map data is smooth
+  (hr8) -> suspect the SPRITES: party/NPC walking animation vs sprite glide, steady-camera
+  shift applied to sprites, glide matching (unmatched sprites), or the party's own on-screen
+  motion. Plan: record LUNAR_VIDEO_CHECK + a per-frame sprite log (party SAT entries: x/y,
+  tiles, group dx/dy shown per picture) during a walk, then A/B: Smooth character motion
+  Off, Steady camera Off.
+Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, logs back to
+  ~/Projects/PlasmaTVtest/).

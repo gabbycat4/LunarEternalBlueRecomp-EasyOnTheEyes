@@ -34,6 +34,7 @@ typedef struct SegaCDPresentationSettings {
     int steady_camera;    /* Lunar Dec 5: glide through the game's 1-frame camera pauses */
     int frame_chart;      /* Lunar Dec 5: P/S timing box in the corner (also F3) */
     int gentle_start;     /* Lunar Dec 5: camera eases in when a walk starts (start-of-walk flash) */
+    int fast_disc;        /* Lunar Dec 5: 0 original drive, 1 fast seek, 2 fast seek + 4x data reads */
     int hr_v;             /* settings version: < 1 = written before 240 Hz worked -> turn it on once */
 } SegaCDPresentationSettings;
 

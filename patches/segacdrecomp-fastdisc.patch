@@ -1,0 +1,143 @@
+diff --git a/runner/cd/cdc.c b/runner/cd/cdc.c
+index 20cc750..f8be99d 100644
+--- a/runner/cd/cdc.c
++++ b/runner/cd/cdc.c
+@@ -8,6 +8,7 @@ void segacd_cdc_reset(SegaCDCdc*c)
+     c->fifo_head=c->fifo_count=c->transfer_active=c->transfer_end=0;c->remaining=0;
+     c->decoder_irq_clocks=0;
+ }
++uint64_t segacd_cdc_transfers_done;
+ void segacd_cdc_init(SegaCDCdc*c){memset(c,0,sizeof *c);segacd_cdc_reset(c);}
+ void segacd_cdc_address(SegaCDCdc*c,uint8_t v){c->ar=v&15u;}
+ unsigned segacd_cdc_irq(const SegaCDCdc*c){return ((unsigned)~c->ifstat&c->ifctrl&0xE0u)!=0;}
+@@ -33,6 +34,7 @@ int segacd_cdc_host_read(SegaCDCdc*c,uint8_t*v)
+     --c->remaining;c->dbc=(c->dbc-1u)&4095u;
+     if(!c->remaining) {
+         c->transfer_active=0;c->transfer_end=1;c->ifstat|=DTBSY;c->ifstat&=(uint8_t)~DTEI;
++        ++segacd_cdc_transfers_done;   /* LunarRecomp fast disc backpressure */
+     } else refill(c);
+     if(!c->fifo_count)c->ifstat|=DTEN;
+     return 1;
+diff --git a/runner/cd/cdc.h b/runner/cd/cdc.h
+index 90d886e..444a080 100644
+--- a/runner/cd/cdc.h
++++ b/runner/cd/cdc.h
+@@ -15,6 +15,9 @@ typedef struct {
+     uint64_t sectors;
+ } SegaCDCdc;
+ void segacd_cdc_init(SegaCDCdc *);
++/* LunarRecomp fast disc: completed host/DMA transfers (a sector collected), host-side
++ * counter outside SegaCDCdc so save states are unchanged. */
++extern uint64_t segacd_cdc_transfers_done;
+ /* Soft reset preserves external buffer RAM and undefined address registers. */
+ void segacd_cdc_reset(SegaCDCdc *);
+ void segacd_cdc_address(SegaCDCdc *,uint8_t);
+diff --git a/runner/cd/cdd.c b/runner/cd/cdd.c
+index c79b268..df94e53 100644
+--- a/runner/cd/cdd.c
++++ b/runner/cd/cdd.c
+@@ -15,6 +15,7 @@
+  * Two 75-Hz motor/TOC steps are a functional profile, not physical spin-up
+  * or lead-in scan timing qualification. See docs/SEGA_CD_REUSE.md. */
+ #include "cdd.h"
++#include "cdc.h"
+ #include <stdlib.h>
+ #include <string.h>
+ enum { CLOCK=12500000,HOCK=4,DTS=1 };
+@@ -33,6 +34,18 @@ enum { STOP=0,PLAY=1,SEEK=2,SCAN=3,PAUSE=4,OPEN=5,CHECKSUM=6,ERROR=7,READ_TOC=9,
+  * establish the original drive's motor speed or seek behavior. */
+ /* Radius is stored in tenths of a micrometre so the 1.6 um pitch is exact. */
+ enum { SKIP_INNER_RADIUS_TENTH_UM=250000,SKIP_PITCH_TENTH_UM=16,SKIP_TURNS_PER_SECOND=10000 };
++int segacd_cdd_fast_seek;
++unsigned segacd_cdd_read_boost=1;
++static uint64_t g_boost_next;            /* next extra data-sector delivery, drive cycles; 0 = none */
++static uint64_t g_boost_seen;            /* segacd_cdc_transfers_done at the last delivered sector */
++void segacd_cdd_boost_reset(void){g_boost_next=0;}
++static int boost_active(const SegaCDDrive*d)
++{
++    const SegaCDTrack*t=&d->toc.track[0];
++    return segacd_cdd_read_boost>1 && (d->control&HOCK) && d->status==PLAY && d->toc.count && t->data &&
++           d->lba>=t->start && d->lba<t->end && d->lba<d->toc.leadout;
++}
++static uint64_t boost_interval(void){return (uint64_t)CLOCK/(75u*(uint64_t)segacd_cdd_read_boost);}
+ static uint8_t checksum(const uint8_t *p){unsigned n=0;for(unsigned i=0;i<9;++i)n+=p[i];return (uint8_t)(~n&15u);}
+ static void digits(uint8_t*p,unsigned n){p[0]=(uint8_t)((n/10)%10);p[1]=(uint8_t)(n%10);}
+ static void msf(uint8_t*p,int32_t frames)
+@@ -204,7 +217,8 @@ static void execute(SegaCDDrive*d)
+         unsigned distance=(unsigned)abs(target-d->lba);
+         cancel_track_skip(d);
+         d->seek_target=target;d->after_seek=(uint8_t)(command==3?PLAY:PAUSE);
+-        d->seek_deadline=d->cycles+CLOCK/10+(uint64_t)distance*CLOCK/(75u*1000u);
++        d->seek_deadline=segacd_cdd_fast_seek ? d->cycles+CLOCK/75u   /* LunarRecomp fast disc: one drive frame */
++                        : d->cycles+CLOCK/10+(uint64_t)distance*CLOCK/(75u*1000u);
+         d->status=SEEK;d->scan=0;d->report=2;d->report_valid=1;reply(d,0);return;
+     }
+     case 6:cancel_track_skip(d);d->status=PAUSE;d->scan=0;d->seek_deadline=0;reply(d,0);return;
+@@ -278,15 +292,40 @@ uint64_t segacd_cdd_next_event(const SegaCDDrive*d)
+     if(d->seek_deadline && d->seek_deadline<next)next=d->seek_deadline;
+     if(d->track_skip_deadline && d->track_skip_deadline<next)next=d->track_skip_deadline;
+     if(d->fader_deadline && d->fader_deadline<next)next=d->fader_deadline;
++    if(boost_active(d)) {                /* extra data sectors between the 75 Hz ticks */
++        uint64_t b=g_boost_next>=d->cycles && g_boost_next ? g_boost_next : d->cycles+boost_interval();
++        if(b<next)next=b;
++    }
+     return next;
+ }
+ unsigned segacd_cdd_advance(SegaCDDrive*d,uint32_t clocks,SegaCDSectorSink sink,void*user)
+ {
+     uint64_t until=d->cycles+clocks;unsigned irq=0;
+     for(;;) {
++        /* LunarRecomp fast disc: the extra-sector deadline is STORED as soon as boosting starts
++         * (the caller advances in small steps; recomputing "now + interval" each call would
++         * slide it forever - first version's bug, measured in cd2.csv). */
++        int boost=boost_active(d);
++        if(!boost) g_boost_next=0;
++        else if(!g_boost_next || g_boost_next<d->cycles) g_boost_next=d->cycles+boost_interval();
+         uint64_t next=segacd_cdd_next_event(d);
+         if(next>until)break;
++        /* Never on a 75 Hz tick itself (that tick delivers its own sector). */
++        uint64_t bdl=boost ? g_boost_next : 0;
++        int tick=(d->control&HOCK) && frame_time(d)==next;
+         d->cycles=next;
++        if(!boost) g_boost_next=0;
++        else if(bdl==next) {
++            /* BACKPRESSURE (cd3: a fixed 4x made the BIOS boot loop - it missed headers and kept
++             * re-seeking): an extra sector only after the previous one was actually collected
++             * (a host/DMA transfer finished). Header peeks and pre-roll stay at 75 Hz. */
++            if(!tick && segacd_cdc_transfers_done!=g_boost_seen) {
++                g_boost_seen=segacd_cdc_transfers_done;
++                if(sink)sink(user,d->lba);
++                ++d->lba;
++            }
++            g_boost_next=next+boost_interval();
++        }
+         if(d->command_deadline==next){d->command_pending=0;d->command_deadline=0;d->control&=(uint8_t)~DTS;execute(d);}
+         if(d->seek_deadline==next){d->seek_deadline=0;d->lba=d->seek_target;d->status=d->after_seek;}
+         if(d->track_skip_active && d->track_skip_deadline==next)track_skip_step(d);
+@@ -300,7 +339,7 @@ unsigned segacd_cdd_advance(SegaCDDrive*d,uint32_t clocks,SegaCDSectorSink sink,
+                 d->status=PAUSE;d->lba=0;
+             } else if(d->status==PLAY) {
+                 if(d->lba>=d->toc.leadout)d->status=LEADOUT;
+-                else {if(sink)sink(user,d->lba);++d->lba;}
++                else {g_boost_seen=segacd_cdc_transfers_done;if(sink)sink(user,d->lba);++d->lba;}
+             } else if(d->status==SCAN) {
+                 d->lba+=d->scan;if(d->lba<0)d->lba=0;if(d->lba>=d->toc.leadout){d->lba=d->toc.leadout;d->status=LEADOUT;}
+             }
+diff --git a/runner/cd/cdd.h b/runner/cd/cdd.h
+index caf6f6e..f52fe19 100644
+--- a/runner/cd/cdd.h
++++ b/runner/cd/cdd.h
+@@ -32,4 +32,13 @@ void segacd_cdd_write(SegaCDDrive *,unsigned register_offset,uint8_t);
+ /* Advances input clocks (12.5 MHz). Returns nonzero for a new status IRQ4. */
+ unsigned segacd_cdd_advance(SegaCDDrive *,uint32_t clocks,SegaCDSectorSink,void *);
+ uint64_t segacd_cdd_next_event(const SegaCDDrive *);
++/* LunarRecomp fast disc loading (patches/segacdrecomp-fastdisc.patch). Host-side settings,
++ * deliberately NOT part of SegaCDDrive (save states unchanged), set between frames:
++ *   segacd_cdd_fast_seek   1 = a seek completes one drive frame after the command
++ *   segacd_cdd_read_boost  N > 1 = while PLAYing the DATA track, N x 75 extra sectors/s on top of
++ *                          the 75 Hz ticks (N=3 -> 300/s = 4x drive speed)
++ *                          (the 75 Hz status ticks/IRQs keep their timing). 1 = original. */
++extern int segacd_cdd_fast_seek;
++extern unsigned segacd_cdd_read_boost;
++void segacd_cdd_boost_reset(void);   /* after a save-state load */
+ #endif

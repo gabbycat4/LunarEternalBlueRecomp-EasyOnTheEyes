@@ -5,6 +5,7 @@
 
 #include "presentation_ui.h"
 #include "lunar_video.h"
+#include "cdd.h"
 #include "lunar_slots.h"
 #include "lunar_mods.h"
 #include "lunar_limits.h"
@@ -279,6 +280,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->soften = clamp_value((int)value, 0, 3);
     else if (strcmp(line, "steady_camera") == 0)
         settings->steady_camera = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "fast_disc") == 0)
+        settings->fast_disc = clamp_value((int)value, 0, 2);
     else if (strcmp(line, "gentle_start") == 0)
         settings->gentle_start = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "frame_chart") == 0)
@@ -338,7 +341,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -362,7 +365,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.steady_camera,
                               presentation->settings.frame_chart,
                               presentation->settings.hr_v,
-                              presentation->settings.gentle_start);
+                              presentation->settings.gentle_start,
+                              presentation->settings.fast_disc);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -558,6 +562,7 @@ static int game_inputs_held(const SegaCDPresentation *presentation) {
 static const char *const lunar_encounter_names[] = {"Normal", "Half", "Quarter", "Eighth"};
 static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
 static const char *const lunar_soften_names[] = {"Off", "Light", "Medium", "Strong"};
+static const char *const lunar_fast_disc_names[] = {"Off", "Fast seek", "Fast seek + read"};
 static const char *const lunar_slot_names[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
 static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.state_slot", "Save states", "State slot",
@@ -569,6 +574,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {RECOMP_RUNTIME_UI_KEY_LOAD_STATE, "Save states", "Load State",
      "Continue from the state in the chosen slot. Your in-game saves stay as they are now.",
      RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL},
+    {"lunar.fast_disc", "Loading", "Fast disc loading",
+     "Shorter waits when the game loads from the disc (going into battle, doors, menus). Fast seek: the drive finds data instantly. Fast seek + read: data also arrives 4 times faster. Off = the original Sega CD drive speed.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_fast_disc_names, 3, NULL},
     {"lunar.high_refresh", "Video", "High refresh rate",
      "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
@@ -608,6 +616,7 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
     if (!strcmp(item->key, "lunar.steady_camera")) return &p->settings.steady_camera;
     if (!strcmp(item->key, "lunar.frame_chart")) return &p->settings.frame_chart;
     if (!strcmp(item->key, "lunar.gentle_start")) return &p->settings.gentle_start;
+    if (!strcmp(item->key, "lunar.fast_disc")) return &p->settings.fast_disc;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -618,6 +627,13 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_video_set_soften(p->settings.soften);
     lunar_video_set_steady(p->settings.steady_camera);
     lunar_video_set_gentle(p->settings.gentle_start);
+    segacd_cdd_fast_seek = p->settings.fast_disc >= 1;          /* engine patch: fastdisc (cdd.c) */
+    segacd_cdd_read_boost = p->settings.fast_disc >= 2 ? 3u : 1u;   /* 75 + 3x75 extra = 300 sectors/s = 4x (VM harness) */
+    { static int shown = -1;
+      if (shown != p->settings.fast_disc) {
+          shown = p->settings.fast_disc;
+          fprintf(stderr, "[LUNAR-CD] fast disc loading: %s\n", shown == 2 ? "fast seek + 4x data reads" : shown == 1 ? "fast seek" : "off (original drive)");
+      } }
     p->chart_on = p->settings.frame_chart;
     /* whole-number scale for the logical-size paths (map layers and the ordinary picture) */
     SDL_RenderSetIntegerScale(p->renderer, p->settings.pixel_perfect ? SDL_TRUE : SDL_FALSE);
@@ -634,6 +650,7 @@ static int lunar_set_extra(void *context, const RecompRuntimeUiItem *item, int v
     if (!v) return 0;
     *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOTS) :
          !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 3) :
+         !strcmp(item->key, "lunar.fast_disc") ? clamp_value(value, 0, 2) :
          !strcmp(item->key, "lunar.encounters") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.battle_speed") ? clamp_value(value, 1, 4) : (value ? 1 : 0);
     lunar_apply_switches(p);
@@ -731,6 +748,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     presentation->settings.steady_camera = 1;
     presentation->settings.frame_chart = 0;
     presentation->settings.gentle_start = 1;    /* Dec 5: user: Light + Gentle start = default */
+    presentation->settings.fast_disc = 2;       /* Dec 5: tested (cd4: boot, battles, doors, save/reload, music OK) */
     presentation->settings.hr_v = 2;
     presentation->settings.dither_blend = 1;
     presentation->settings.sprite_glide = 1;
@@ -760,6 +778,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     lunar_env_override(&presentation->settings.steady_camera, "LUNAR_STEADY_CAMERA");
     lunar_env_override(&presentation->settings.frame_chart, "LUNAR_FRAME_CHART");
     lunar_env_override(&presentation->settings.gentle_start, "LUNAR_GENTLE_START");
+    { const char *e = getenv("LUNAR_FAST_DISC"); if (e && *e) presentation->settings.fast_disc = clamp_value(atoi(e), 0, 2); }
     lunar_env_override(&presentation->settings.dither_blend, "LUNAR_DITHER_BLEND");
     lunar_env_override(&presentation->settings.sprite_glide, "LUNAR_SPRITE_GLIDE");
     lunar_env_override(&presentation->settings.calm_dash, "LUNAR_CALM_DASH");

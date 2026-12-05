@@ -33,6 +33,23 @@
  * thread shows the previous frame's pictures (240 Hz needs ~16 ms of
  * presentation per frame; the game step takes ~8-9 ms). */
 static M68kStepResult lunar_job_result;
+/* LUNAR_CD_LOG=file.csv (Dec 5, load-time study): one row per frame with what the CD drive
+ * did - status (0 stop 1 play 2 seek 3 scan 4 pause ...), LBA, data/audio sectors delivered
+ * this frame - plus whether the picture changed (to tell loading from the game's own effects). */
+static FILE *cd_log;
+static uint64_t cd_prev_data, cd_prev_cdda, cd_prev_pic;
+static void cd_log_frame(const SegaCDMachine *m)
+{
+    if (!cd_log) return;
+    const SegaCD *d = &m->devices;
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned y = 0; y < m->height && y < GVDP_MAX_HEIGHT; y += 2)
+        for (unsigned x = 0; x < m->width && x < GVDP_MAX_WIDTH; x += 4) { h ^= m->pixels[y][x]; h *= 1099511628211ull; }
+    fprintf(cd_log, "%llu,%u,%d,%d,%llu,%llu,%d,%u\n", (unsigned long long)m->frames, d->drive.status, d->drive.lba,
+            d->drive.seek_deadline != 0, (unsigned long long)(d->media_sectors - cd_prev_data),
+            (unsigned long long)(d->cdda_sectors - cd_prev_cdda), h != cd_prev_pic, m->width);
+    cd_prev_data = d->media_sectors; cd_prev_cdda = d->cdda_sectors; cd_prev_pic = h;
+}
 /* The worker also builds the frame's 240 Hz layers (lunar_video.c, hidden bank) so the main
  * thread only hands out pictures; the presenter keeps showing the previous bank meanwhile. */
 static void lunar_frame_job(void *machine) {
@@ -332,6 +349,10 @@ int main(int argc,char **argv)
         else fprintf(stderr,"[LUNAR-PRESENT] game frames run on a worker thread\n");
     }
     lunar_mods_init();
+    {   const char *cl=getenv("LUNAR_CD_LOG");
+        if(cl&&*cl){cd_log=fopen(cl,"w");if(cd_log){fprintf(cd_log,"frame,status,lba,seeking,data_sectors,cdda_sectors,pic_changed,width\n");
+            fprintf(stderr,"[LUNAR-CD] disc log -> %s\n",cl);}}
+    }
     while(!quit&&(!frame_limit||machine.frames<frame_limit)) {
         {   /* a finished save-state write (lunar_slots.c): "State N saved" / "Could not save" */
             char note[160];
@@ -408,6 +429,7 @@ int main(int argc,char **argv)
             } else result=segacd_machine_run_frame(&machine);
             if(result!=M68K_STEP_OK){fprintf(stderr,"Native execution stopped result=%u cpu=%u main=%06X sub=%06X Z80=%04X miss=%04X at Subclock=%llu\n",result,machine.coordinator.last_cpu,machine.coordinator.cpu[0].state.regs.PC,machine.coordinator.cpu[1].state.regs.PC,machine.z80.state.pc,machine.z80.miss_pc,(unsigned long long)machine.coordinator.device_time);exit_code=3;break;}
             lunar_motion_frame(&machine);
+            cd_log_frame(&machine);
             lunar_ramlog_frame(&machine);
             if(!game_worker)lunar_video_frame(&machine);
             lunar_video_publish();          /* worker joined: its layers become the shown ones */
@@ -536,6 +558,7 @@ int main(int argc,char **argv)
         machine.coordinator.catalog_index[1]?machine.coordinator.catalog_index[1]->bytes:0);
     if(!lunar_motion_close())fprintf(stderr,"Motion log write failed\n");
     lunar_video_close();
+    if(cd_log)fclose(cd_log);
     lunar_ramlog_close();
     lunar_mods_report();
     lunar_ff_report();
