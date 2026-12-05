@@ -31,6 +31,9 @@ typedef struct SegaCDPresentationSettings {
     int state_slot;       /* save-state slot 1..9 */
     int pixel_perfect;    /* whole-number scale only (black borders), boolean */
     int soften;           /* soften busy floors: 0 off, 1 light, 2 strong */
+    int steady_camera;    /* Lunar Dec 5: glide through the game's 1-frame camera pauses */
+    int frame_chart;      /* Lunar Dec 5: P/S timing box in the corner (also F3) */
+    int hr_v;             /* settings version: < 1 = written before 240 Hz worked -> turn it on once */
 } SegaCDPresentationSettings;
 
 typedef struct SegaCDPresentationUICallbacks {

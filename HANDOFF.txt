@@ -52,3 +52,31 @@ end first). Template: ~/Projects/VayRecomp (v0.2.0).
   - battles: ~1 frame every 5 s falls back (300-430 px mismatch, likely mid-frame SAT/VRAM)
   - plasma TV mode (60 Hz, display clock already there: n = 1), Screen row Monitor/TV/TV fill
   - soften default (user: patterns less harsh than Vay -> maybe Off), coverage continues
+
+## MORNING (Dec 5, written before bed): 240 Hz on by default + F1 switches  [NOT TESTED YET]
+Done (syntax-checked, all game/*.c clean):
+  - High refresh rate is ON by default. Older lunar-settings.ini files (no "hr_v" line) are
+    upgraded once: high_refresh=1, hr_v=1, saved; the log says
+    "[LUNAR-PRESENT] settings: High refresh rate turned on ...".
+  - F1 -> Video: "High refresh rate" (new text: towns, dungeons, map AND battles),
+    "Frame chart (F3)" (off by default; F3 also flips it and now saves it).
+  - F1 -> Easy on the Eyes: "Steady camera" (on by default).
+  - Env switches still win: LUNAR_HIGH_REFRESH, LUNAR_STEADY_CAMERA, LUNAR_FRAME_CHART (0/1).
+  Backups: work/presentation.c.before-menu, work/presentation_ui.h.before-menu.
+Test (fish):
+  cd ~/Projects/LunarEternalBlueRecomp
+  cmake --build build/native
+  ./build/native/runtime/LunarRecomp --bios "Sega CD (U) - Model 1 v1.10 (1992).bin" --disc work/lunar.sgcd > work/measure/morning.txt 2>&1
+  Check: smooth with NO env words; F1 shows the new rows; Steady camera Off -> the old
+  stutter comes back, On -> gone; F3 chart on/off; quit + restart -> choices remembered.
+Then commit (fish):
+  git --no-optional-locks add game/ notes.txt HANDOFF.txt
+  git --no-optional-locks commit -m "Phase 5: 240 Hz for Lunar on by default; F1 Steady camera + Frame chart"
+
+## Dec 5 05:36 - committed by the user. Morning build TESTED: 240 Hz on by default works
+  (settings upgrade fired, 4 missed refreshes in 4,217 frames). User: up/down "incredible".
+OPEN: left/right still a slight stutter (user not 100% sure). Ruled out with data: camera
+  speed (x as smooth as y), timing, party sprite matching (sizes don't change sideways),
+  scaling (square pixels, 4.82 both axes). NEXT: user A/B in F1 while walking left/right,
+  one at a time: Pixel-perfect size On / Smooth character motion Off / Smooth fine patterns
+  Off / Soften busy floors Off -> which one changes it.

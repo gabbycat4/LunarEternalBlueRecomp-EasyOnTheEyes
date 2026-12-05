@@ -22,6 +22,8 @@ void lunar_video_publish(void);
 void lunar_video_set_options(int layers, int dither, int glide);
 /* Soften busy floors: 0 off, 1 light, 2 strong (map layers only, high refresh). */
 void lunar_video_set_soften(int level);
+/* Steady camera on/off (main thread, between frames; LUNAR_STEADY_CAMERA overrides via the settings). */
+void lunar_video_set_steady(int on);
 /* The game's own picture of the latest frame with "Soften busy floors" applied to
  * its background (plane B) pixels, for pictures shown without layers: battles and
  * the effect frames around them. Sprites and plane A stay sharp. Stride

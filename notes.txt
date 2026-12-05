@@ -426,3 +426,5 @@ hr8: 6,161 game frames, display clock on all session, 5 missed refreshes (startu
   still small at walk start.
 MILESTONE: 240 Hz in towns/dungeons/world map/battles with display clock, two banks,
   steady camera v2, plane history, frame chart (F3).
+
+Dec 5 (late): 240 Hz default ON (settings upgrade via hr_v), F1 rows Steady camera + Frame chart (F3 saves), syntax-checked; not run yet. See HANDOFF 'MORNING'.

@@ -685,6 +685,7 @@ typedef struct { double lag; int hist[16], nh, zeros; double ge0, gslope; } VVSt
 static VVSteady s_st[2];
 static int s_steady = -1;
 static void steady_reset(void) { memset(s_st, 0, sizeof s_st); memset(BO->g, 0, sizeof BO->g); }
+void lunar_video_set_steady(int on) { s_steady = on != 0; }   /* read by the builder next frame */
 /* v2 (Dec 5, tuned on hr7.csv = the user's town walk): the pauses come every 8..50 frames,
  * irregularly. v1 (average speed, 1 frame in hand) dipped 2.00 -> 1.62 at each pause and
  * stepped back up later. v2 keeps a BUFFER: the shown camera trails the real one by about

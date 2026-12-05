@@ -70,6 +70,7 @@ struct SegaCDPresentation {
     unsigned hr_steps, hr_log_pictures;
     /* Frame chart (F3 or LUNAR_FRAME_CHART=1): every picture's time and kind. */
     int chart_on;
+    int hr_migrated;                          /* settings file upgraded at start: save it once */
     unsigned chart_head, chart_count;
     uint64_t chart_t[512];
     uint8_t chart_kind[512];                  /* 1 smoothed (layers), 2 repeated picture, 3 plain */
@@ -276,6 +277,12 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->pixel_perfect = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "soften") == 0)
         settings->soften = clamp_value((int)value, 0, 2);
+    else if (strcmp(line, "steady_camera") == 0)
+        settings->steady_camera = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "frame_chart") == 0)
+        settings->frame_chart = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "hr_v") == 0)
+        settings->hr_v = clamp_value((int)value, 0, 1000);
     else if (strcmp(line, "state_slot") == 0)
         settings->state_slot = clamp_value((int)value, 1, LUNAR_SLOTS);
 }
@@ -329,8 +336,8 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\n";
-    char contents[384];
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\n";
+    char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
     content_length = snprintf(contents, sizeof(contents), format,
@@ -349,7 +356,10 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.battle_speed,
                               presentation->settings.state_slot,
                               presentation->settings.pixel_perfect,
-                              presentation->settings.soften);
+                              presentation->settings.soften,
+                              presentation->settings.steady_camera,
+                              presentation->settings.frame_chart,
+                              presentation->settings.hr_v);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -556,8 +566,11 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {RECOMP_RUNTIME_UI_KEY_LOAD_STATE, "Save states", "Load State",
      "Continue from the state in the chosen slot. Your in-game saves stay as they are now.",
      RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL},
-    {"lunar.high_refresh", "Video", "High refresh rate (map screens)",
-     "Map screens glide at your display's refresh rate (e.g. 240 Hz). Battles, movies and menus keep the original pictures.",
+    {"lunar.high_refresh", "Video", "High refresh rate",
+     "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.frame_chart", "Video", "Frame chart (F3)",
+     "A small box in the top-left corner: P = pictures per second, S = how many of them were smoothed, and one bar per picture (green smooth, orange repeated, red a missed refresh). F3 switches it too.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.pixel_perfect", "Video", "Pixel-perfect size",
      "Every game pixel gets the same whole number of screen pixels (black borders where the screen is not a multiple). Fine patterns no longer crawl while the map moves; the picture can be smaller.",
@@ -567,6 +580,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_soften_names, 3, NULL},
     {"lunar.dither_blend", "Easy on the Eyes", "Smooth fine patterns",
      "Fine checker patterns (fences, shading) are shown as their average colour so they don't flash while scrolling.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.steady_camera", "Easy on the Eyes", "Steady camera",
+     "The original game stops the camera for a frame now and then while you walk (when it loads more map). The picture glides through those stops at an even speed instead of stuttering. High refresh rate only.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.sprite_glide", "Easy on the Eyes", "Smooth character motion",
      "People and objects glide with the map between pictures instead of hopping (high refresh rate only).",
@@ -583,6 +599,8 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
     if (!strcmp(item->key, "lunar.state_slot")) return &p->settings.state_slot;
     if (!strcmp(item->key, "lunar.pixel_perfect")) return &p->settings.pixel_perfect;
     if (!strcmp(item->key, "lunar.soften")) return &p->settings.soften;
+    if (!strcmp(item->key, "lunar.steady_camera")) return &p->settings.steady_camera;
+    if (!strcmp(item->key, "lunar.frame_chart")) return &p->settings.frame_chart;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -591,6 +609,8 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_mods_set_calm_dash(p->settings.calm_dash);
     lunar_mods_set_encounters(p->settings.encounters);
     lunar_video_set_soften(p->settings.soften);
+    lunar_video_set_steady(p->settings.steady_camera);
+    p->chart_on = p->settings.frame_chart;
     /* whole-number scale for the logical-size paths (map layers and the ordinary picture) */
     SDL_RenderSetIntegerScale(p->renderer, p->settings.pixel_perfect ? SDL_TRUE : SDL_FALSE);
 }
@@ -684,8 +704,6 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
         const char *vl = getenv("LUNAR_VSYNC_LOCK");
         presentation->vl_allowed = !(vl && *vl == '0');
         presentation->vsync_on = -1;                    /* unknown until the first set_vsync */
-        const char *ch = getenv("LUNAR_FRAME_CHART");
-        presentation->chart_on = ch && *ch == '1';
     }
     const char *timing = getenv("GENESIS_PRESENT_TIMING");
     if (timing && *timing && *timing != '0')
@@ -701,7 +719,10 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     presentation->settings.volume = 100;
     presentation->settings.view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
     presentation->settings.internal_scale=1;
-    presentation->settings.high_refresh = 0;   /* off until Phase 5 (240 Hz port) */
+    presentation->settings.high_refresh = 1;   /* Dec 5: 240 Hz works (display clock, steady camera) */
+    presentation->settings.steady_camera = 1;
+    presentation->settings.frame_chart = 0;
+    presentation->settings.hr_v = 1;
     presentation->settings.dither_blend = 1;
     presentation->settings.sprite_glide = 1;
     presentation->settings.calm_dash = 0;
@@ -714,8 +735,18 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
         free(presentation);
         return NULL;
     }
+    presentation->settings.hr_v = 0;            /* a file without hr_v predates working 240 Hz */
     load_settings(presentation->settings_path, &presentation->settings);
+    if (presentation->settings.hr_v < 1) {     /* once: older files saved high_refresh=0 as a default */
+        presentation->settings.high_refresh = 1;
+        presentation->settings.hr_v = 1;
+        presentation->hr_migrated = 1;
+        if (!save_settings(presentation)) fprintf(stderr, "Could not save Lunar settings\n");   /* before env overrides */
+        fprintf(stderr, "[LUNAR-PRESENT] settings: High refresh rate turned on (240 Hz now works); F1 -> Video to change it\n");
+    }
     lunar_env_override(&presentation->settings.high_refresh, "LUNAR_HIGH_REFRESH");
+    lunar_env_override(&presentation->settings.steady_camera, "LUNAR_STEADY_CAMERA");
+    lunar_env_override(&presentation->settings.frame_chart, "LUNAR_FRAME_CHART");
     lunar_env_override(&presentation->settings.dither_blend, "LUNAR_DITHER_BLEND");
     lunar_env_override(&presentation->settings.sprite_glide, "LUNAR_SPRITE_GLIDE");
     lunar_env_override(&presentation->settings.calm_dash, "LUNAR_CALM_DASH");
@@ -828,6 +859,8 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
     if (event->type == SDL_KEYDOWN && event->key.keysym.scancode == SDL_SCANCODE_F3) {
         if (!event->key.repeat) {
             presentation->chart_on = !presentation->chart_on;
+            presentation->settings.frame_chart = presentation->chart_on;
+            if (!save_settings(presentation)) fprintf(stderr, "Could not save Lunar settings\n");
             fprintf(stderr, "[LUNAR-PRESENT] frame chart %s (F3)\n", presentation->chart_on ? "on" : "off");
         }
         return 1;
