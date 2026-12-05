@@ -276,9 +276,11 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
     else if (strcmp(line, "pixel_perfect") == 0)
         settings->pixel_perfect = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "soften") == 0)
-        settings->soften = clamp_value((int)value, 0, 2);
+        settings->soften = clamp_value((int)value, 0, 3);
     else if (strcmp(line, "steady_camera") == 0)
         settings->steady_camera = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "gentle_start") == 0)
+        settings->gentle_start = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "frame_chart") == 0)
         settings->frame_chart = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "hr_v") == 0)
@@ -336,7 +338,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -359,7 +361,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.soften,
                               presentation->settings.steady_camera,
                               presentation->settings.frame_chart,
-                              presentation->settings.hr_v);
+                              presentation->settings.hr_v,
+                              presentation->settings.gentle_start);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -554,7 +557,7 @@ static int game_inputs_held(const SegaCDPresentation *presentation) {
  * calmer dash) removed; Lunar's own are re-found in Phase 6. Environment variables still win at startup for tests. */
 static const char *const lunar_encounter_names[] = {"Normal", "Half", "Quarter", "Eighth"};
 static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
-static const char *const lunar_soften_names[] = {"Off", "Light", "Strong"};
+static const char *const lunar_soften_names[] = {"Off", "Light", "Medium", "Strong"};
 static const char *const lunar_slot_names[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
 static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.state_slot", "Save states", "State slot",
@@ -576,13 +579,16 @@ static const RecompRuntimeUiItem lunar_items[] = {
      "Every game pixel gets the same whole number of screen pixels (black borders where the screen is not a multiple). Fine patterns no longer crawl while the map moves; the picture can be smaller.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.soften", "Easy on the Eyes", "Soften busy floors",
-     "Tiny high-contrast dots on map floors (caves, sand) are softened a little so they don't twinkle when you start walking. Map backgrounds only; characters, the side panel and battles stay sharp.",
-     RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_soften_names, 3, NULL},
+     "Tiny high-contrast dots on floors (cobblestones, caves, sand) are softened a little so they don't flash when you start walking, the way a CRT blended them. Light 35%, Medium 50%, Strong 60%. Floors and backgrounds only; characters stay sharp.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_soften_names, 4, NULL},
     {"lunar.dither_blend", "Easy on the Eyes", "Smooth fine patterns",
      "Fine checker patterns (fences, shading) are shown as their average colour so they don't flash while scrolling.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.steady_camera", "Easy on the Eyes", "Steady camera",
      "The original game stops the camera for a frame now and then while you walk (when it loads more map). The picture glides through those stops at an even speed instead of stuttering. High refresh rate only.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.gentle_start", "Easy on the Eyes", "Gentle start",
+     "When you start walking, the screen speeds up over a sixth of a second instead of jumping to full speed, so your eyes can lock on before busy floors start to slide. Needs Steady camera.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.sprite_glide", "Easy on the Eyes", "Smooth character motion",
      "People and objects glide with the map between pictures instead of hopping (high refresh rate only).",
@@ -601,6 +607,7 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
     if (!strcmp(item->key, "lunar.soften")) return &p->settings.soften;
     if (!strcmp(item->key, "lunar.steady_camera")) return &p->settings.steady_camera;
     if (!strcmp(item->key, "lunar.frame_chart")) return &p->settings.frame_chart;
+    if (!strcmp(item->key, "lunar.gentle_start")) return &p->settings.gentle_start;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -610,6 +617,7 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_mods_set_encounters(p->settings.encounters);
     lunar_video_set_soften(p->settings.soften);
     lunar_video_set_steady(p->settings.steady_camera);
+    lunar_video_set_gentle(p->settings.gentle_start);
     p->chart_on = p->settings.frame_chart;
     /* whole-number scale for the logical-size paths (map layers and the ordinary picture) */
     SDL_RenderSetIntegerScale(p->renderer, p->settings.pixel_perfect ? SDL_TRUE : SDL_FALSE);
@@ -625,7 +633,7 @@ static int lunar_set_extra(void *context, const RecompRuntimeUiItem *item, int v
     int *v = lunar_setting(p, item);
     if (!v) return 0;
     *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOTS) :
-         !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 2) :
+         !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.encounters") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.battle_speed") ? clamp_value(value, 1, 4) : (value ? 1 : 0);
     lunar_apply_switches(p);
@@ -722,7 +730,8 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     presentation->settings.high_refresh = 1;   /* Dec 5: 240 Hz works (display clock, steady camera) */
     presentation->settings.steady_camera = 1;
     presentation->settings.frame_chart = 0;
-    presentation->settings.hr_v = 1;
+    presentation->settings.gentle_start = 1;    /* Dec 5: user: Light + Gentle start = default */
+    presentation->settings.hr_v = 2;
     presentation->settings.dither_blend = 1;
     presentation->settings.sprite_glide = 1;
     presentation->settings.calm_dash = 0;
@@ -737,9 +746,12 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     }
     presentation->settings.hr_v = 0;            /* a file without hr_v predates working 240 Hz */
     load_settings(presentation->settings_path, &presentation->settings);
+    if (presentation->settings.hr_v < 2 && presentation->settings.soften == 2)
+        presentation->settings.soften = 3;     /* before Medium existed, 2 meant Strong */
+    if (presentation->settings.hr_v < 2) presentation->settings.hr_v = presentation->settings.hr_v < 1 ? 0 : 2;
     if (presentation->settings.hr_v < 1) {     /* once: older files saved high_refresh=0 as a default */
         presentation->settings.high_refresh = 1;
-        presentation->settings.hr_v = 1;
+        presentation->settings.hr_v = 2;
         presentation->hr_migrated = 1;
         if (!save_settings(presentation)) fprintf(stderr, "Could not save Lunar settings\n");   /* before env overrides */
         fprintf(stderr, "[LUNAR-PRESENT] settings: High refresh rate turned on (240 Hz now works); F1 -> Video to change it\n");
@@ -747,12 +759,13 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     lunar_env_override(&presentation->settings.high_refresh, "LUNAR_HIGH_REFRESH");
     lunar_env_override(&presentation->settings.steady_camera, "LUNAR_STEADY_CAMERA");
     lunar_env_override(&presentation->settings.frame_chart, "LUNAR_FRAME_CHART");
+    lunar_env_override(&presentation->settings.gentle_start, "LUNAR_GENTLE_START");
     lunar_env_override(&presentation->settings.dither_blend, "LUNAR_DITHER_BLEND");
     lunar_env_override(&presentation->settings.sprite_glide, "LUNAR_SPRITE_GLIDE");
     lunar_env_override(&presentation->settings.calm_dash, "LUNAR_CALM_DASH");
     { const char *e = getenv("LUNAR_BATTLE_SPEED"); if (e && *e) presentation->settings.battle_speed = clamp_value(atoi(e), 1, 4); }
     { const char *e = getenv("LUNAR_ENCOUNTERS"); if (e && *e) presentation->settings.encounters = clamp_value(atoi(e), 0, 3); }
-    { const char *e = getenv("LUNAR_SOFTEN"); if (e && *e) presentation->settings.soften = clamp_value(atoi(e), 0, 2); }
+    { const char *e = getenv("LUNAR_SOFTEN"); if (e && *e) presentation->settings.soften = clamp_value(atoi(e), 0, 3); }
     lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
     lunar_apply_switches(presentation);
     presentation->internal_scale=genesis_hd_scale((unsigned)presentation->settings.internal_scale);

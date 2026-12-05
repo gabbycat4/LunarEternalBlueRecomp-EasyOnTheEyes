@@ -24,6 +24,8 @@ void lunar_video_set_options(int layers, int dither, int glide);
 void lunar_video_set_soften(int level);
 /* Steady camera on/off (main thread, between frames; LUNAR_STEADY_CAMERA overrides via the settings). */
 void lunar_video_set_steady(int on);
+/* Gentle start: the camera eases in over 0.15 s when a walk starts from standing (needs Steady camera). */
+void lunar_video_set_gentle(int on);
 /* The game's own picture of the latest frame with "Soften busy floors" applied to
  * its background (plane B) pixels, for pictures shown without layers: battles and
  * the effect frames around them. Sprites and plane A stay sharp. Stride

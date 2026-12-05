@@ -53,6 +53,8 @@ typedef struct {
     GVDP     vdp;                         /* state at the last active line */
     uint32_t real[VV_H][VV_W];            /* the real picture, row by row */
     uint64_t h_reg[VV_H], h_vsram[VV_H], h_cram[VV_H], h_hs[VV_H];
+    uint64_t h_sat[VV_H], h_vram[VV_H];       /* check mode only (Dec 5 battle diagnosis) */
+    uint64_t vram0;                           /* VRAM hash when line 0 was drawn (all modes) */
     int      width, height, rows, bad;    /* bad: width changed / too wide */
     int      complete;
 } VVFrame;
@@ -64,7 +66,7 @@ static unsigned long long s_frames, s_exact, s_changed[16], s_raster_frames;
 static unsigned long long s_w320, s_w320_exact, s_w320_raster, s_w256, s_w256_exact, s_skipped;
 
 /* ------------------------------------------------------------ layers (5.2) */
-#define VM 12                                 /* margin: 2 px a frame + steady-camera lag up to 8 px */
+#define VM 16                                 /* margin: 2 px a frame + steady-camera lag up to 12 px */
 #define LW (VV_W + 2 * VM)
 #define LH (VV_H + 2 * VM)
 typedef struct {
@@ -306,9 +308,12 @@ static void build_layers(const VVFrame *f, const uint32_t *pal, int have_prev_ca
 }
 
 /* (a) layers at offset 0 vs the real picture: differing pixels. */
+static int s_zbb[4];                          /* bounding box of check_zero's differing pixels */
+static uint32_t s_zours[VV_H][VV_W];           /* our composite at offset 0 (check mode dumps) */
 static unsigned long long check_zero(const VVFrame *f)
 {
     unsigned long long d = 0;
+    s_zbb[0] = s_zbb[1] = 9999; s_zbb[2] = s_zbb[3] = -1;
     for (int y = 0; y < f->height; ++y) for (int x = 0; x < f->width; ++x) {
         int i = y * VV_W + x, l = (y + VM) * LW + x + VM;
         uint32_t c = s_B0[l];
@@ -319,7 +324,14 @@ static unsigned long long check_zero(const VVFrame *f)
         if (s_A2[l]) c = s_A2[l];
         if (s_W2[i]) c = s_W2[i];
         if (s_S2[i]) c = s_S2[i];
-        d += ((c ^ f->real[y][x]) & 0xFFFFFFu) != 0;
+        s_zours[y][x] = c;
+        if ((c ^ f->real[y][x]) & 0xFFFFFFu) {
+            ++d;
+            if (x < s_zbb[0]) s_zbb[0] = x;
+            if (y < s_zbb[1]) s_zbb[1] = y;
+            if (x > s_zbb[2]) s_zbb[2] = x;
+            if (y > s_zbb[3]) s_zbb[3] = y;
+        }
     }
     return d;
 }
@@ -590,6 +602,9 @@ static void blend_layers(int W, int H)
  * nothing switches when a walk starts. Plane B layers only: sprites, the side
  * panel (plane A/window) and battles/menus are untouched. LUNAR_SOFTEN=0/1/2. */
 static int s_soften = -1;
+/* Dec 5: Medium added (Lunar town cobblestones, simulated start-of-walk flicker vs Off:
+ * Light 54%, Medium 37%, Strong 34%). 0 Off, 1 Light 35%, 2 Medium 50%, 3 Strong 60%. */
+static unsigned soften_amount(int level) { return level >= 3 ? 154u : level == 2 ? 128u : 90u; }
 static uint32_t s_soft_src[LH * LW];
 static void soften_layer(uint32_t *px, int W, int H, int stride, int alpha_layer, unsigned a)
 {
@@ -619,14 +634,14 @@ static void soften_layers(int W, int H)
 {
     if (s_soften < 0) {
         const char *e = getenv("LUNAR_SOFTEN");
-        s_soften = e && *e ? (*e - '0' < 0 ? 0 : *e - '0' > 2 ? 2 : *e - '0') : 1;
+        s_soften = e && *e ? (*e - '0' < 0 ? 0 : *e - '0' > 3 ? 3 : *e - '0') : 1;
     }
     if (!s_soften) return;
-    unsigned a = s_soften >= 2 ? 154u : 90u;            /* 0.60 / 0.35 of 256 */
+    unsigned a = soften_amount(s_soften);            /* 0.60 / 0.35 of 256 */
     soften_layer(s_B0, W + 2 * VM, H + 2 * VM, LW, 0, a);
     soften_layer(s_B2, W + 2 * VM, H + 2 * VM, LW, 1, a);
 }
-void lunar_video_set_soften(int level) { s_soften = level < 0 ? 0 : level > 2 ? 2 : level; }
+void lunar_video_set_soften(int level) { s_soften = level < 0 ? 0 : level > 3 ? 3 : level; }
 
 /* Same softening for pictures shown WITHOUT layers (Dec 1: user saw soft -> sharp ->
  * soft at battle start/end: those effect frames and battles used the raw picture).
@@ -638,13 +653,13 @@ static VVRows s_srows;
 static void soft_picture(const VVFrame *f)
 {
     s_soft_ok = 0;
-    if (s_soften < 0) { const char *e = getenv("LUNAR_SOFTEN"); s_soften = e && *e ? (*e == '0' ? 0 : *e == '2' ? 2 : 1) : 1; }
+    if (s_soften < 0) { const char *e = getenv("LUNAR_SOFTEN"); s_soften = e && *e ? (*e >= '0' && *e <= '3' ? *e - '0' : 1) : 1; }
     if (!s_soften || f->bad || f->height > VV_H || f->height > GVDP_MAX_HEIGHT || f->width > VV_W) return;
     const GVDP *v = &f->vdp;
     int W = f->width, H = f->height;
     if (!(W == 320 || W == 256)) return;   /* Lunar: 256 px fields + battles, full or cell scroll */
     if (!capture_rows(v, W, H, &s_srows)) return;
-    unsigned a = s_soften >= 2 ? 154u : 90u;
+    unsigned a = soften_amount(s_soften);
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
             uint32_t c = f->real[y][x];
@@ -681,9 +696,19 @@ const uint32_t *lunar_video_soft_picture(unsigned width, unsigned height)
  * measured pattern: 1.64..1.85 px per frame instead of 2,2,..,0; lag <= ~2.5 px.
  * Everything in the world (planes + sprites) shifts by the same lag g(p), so nothing
  * separates. A cut or a frame without layers resets it. LUNAR_STEADY_CAMERA=0 = off. */
-typedef struct { double lag; int hist[16], nh, zeros; double ge0, gslope; } VVSteady;
+typedef struct { double lag; int hist[16], nh, zeros, still, ramp; double ge0, gslope; } VVSteady;
 static VVSteady s_st[2];
 static int s_steady = -1;
+/* GENTLE START (Dec 5, user idea session; ON by default since the user tested it): the start-of-walk flash on busy floors comes
+ * from the eye needing ~0.1-0.2 s to start following; until then the floor slides across
+ * the retina at full speed. When a walk starts from standing (camera still >= 8 frames),
+ * the shown camera speeds up evenly over GS_RAMP frames (0.22 .. 2.0 px at 2 px walks) so
+ * the eye locks on while the floor is still slow. Everything moves together; the picture
+ * trails the press by up to ~8 px for 0.15 s. Simulated: then a steady 2.0, the game's
+ * first pause absorbed. Part of the steady camera; on by default (F1 switch). */
+#define GS_RAMP 9
+static int s_gentle;
+void lunar_video_set_gentle(int on) { s_gentle = on != 0; }
 static void steady_reset(void) { memset(s_st, 0, sizeof s_st); memset(BO->g, 0, sizeof BO->g); }
 void lunar_video_set_steady(int on) { s_steady = on != 0; }   /* read by the builder next frame */
 /* v2 (Dec 5, tuned on hr7.csv = the user's town walk): the pauses come every 8..50 frames,
@@ -699,9 +724,12 @@ static int sgn_i(int x) { return (x > 0) - (x < 0); }
 static void steady_axis(VVSteady *a, int d)
 {
     double e_prev = a->lag, e = e_prev + d;               /* real - shown, after this frame's move */
+    int starting = d && !a->nh && a->still >= 8 && s_gentle;  /* a walk from standing */
+    a->still = d ? 0 : a->still + 1;
     a->zeros = d ? 0 : a->zeros + 1;
     if (d && a->nh && sgn_i(a->hist[a->nh - 1]) != sgn_i(d)) a->nh = 0;   /* turned round */
-    if (a->zeros >= 3) a->nh = 0;                                         /* the walk ended */
+    if (a->zeros >= 3) { a->nh = 0; a->ramp = 0; }                        /* the walk ended */
+    if (starting) a->ramp = 1;
     if (d) {
         if (a->nh == 16) { memmove(a->hist, a->hist + 1, 15 * sizeof(int)); a->nh = 15; }
         a->hist[a->nh++] = d;
@@ -713,18 +741,25 @@ static void steady_axis(VVSteady *a, int d)
         for (int i = 1; i < n; ++i) for (int j = i; j > 0 && t[j - 1] > t[j]; --j) { int x = t[j]; t[j] = t[j - 1]; t[j - 1] = x; }
         double sp = t[n / 2], sg = sp > 0 ? 1.0 : -1.0, L = 3.0 * sp;   /* L has the walk's sign */
         v = sp + 0.05 * (e - sp - L);
+        if (a->ramp) {                                     /* gentle start: speed cap ramps up */
+            double cap = sp * a->ramp / GS_RAMP;
+            if (sg * v > sg * cap) v = cap;
+            a->ramp = a->ramp < GS_RAMP ? a->ramp + 1 : 0;
+        }
         double lo = 0.0, hi = sg * e;                    /* in the walk's direction: 0 .. e */
         double sv = sg * v; if (sv > hi) sv = hi; if (sv < lo) sv = lo;
         v = sg * sv;
     } else v = (e < 0.6 && e > -0.6) ? e : e * 0.5;        /* standing: ease in */
     double lag = e - v;
-    if (lag > 8.0) { v += lag - 8.0; lag = 8.0; }
-    if (lag < -8.0) { v += lag + 8.0; lag = -8.0; }
+    if (lag > 12.0) { v += lag - 12.0; lag = 12.0; }
+    if (lag < -12.0) { v += lag + 12.0; lag = -12.0; }
     a->lag = lag;
     a->ge0 = e_prev; a->gslope = (double)d - v;            /* extra shift at phase p: ge0 + gslope*p */
 }
 
 /* Per frame: returns the extra CSV columns. */
+static int s_vram_mid;                         /* this frame: VRAM written while it was drawn */
+static unsigned long long s_l_vram_accept;
 static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, unsigned long long frame)
 {
     const GVDP *v = &f->vdp;
@@ -732,7 +767,9 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
     unsigned long long d0 = 0, cmp = 0, bad = 0;
     double t0 = now_ms(), ms = 0;
     s_lay_ok = 0;
-    if (field_eligible(v, W, H) && !mask) {
+    (void)mask;   /* Dec 5: no longer a gate - the pixel check below is the real test (battle1: 236 of
+                   * 387 register-change frames were pixel-identical and were held for nothing) */
+    if (field_eligible(v, W, H)) {
         int Hn = cam_H(v), Vn = cam_V(v), AHn = cam_AH(v), AVn = cam_AV(v), DA = 0, DAy = 0;
         if (s_prev_ok && s_prev_w == W && s_prev_h == H) {
             D = -wrap10(Hn - s_prev_H); Dy = wrap10(Vn - s_prev_V);   /* world moved by (D,Dy) screen px */
@@ -773,6 +810,26 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
             ms = now_ms() - t0;
             d0 = check_zero(f);
             ok = d0 == 0;
+            /* Dec 5 (battle1.csv): every remaining mismatch had VRAM written while the frame was
+             * drawn (new tiles reach only the lower lines). The layers show the finished state,
+             * which the next frame shows anyway: accept them (new graphics 1/60 s early in a band)
+             * instead of holding all motion for a frame. */
+            if (!ok && s_vram_mid) { ok = 1; ++s_l_vram_accept; }
+            if (!ok && s_csv) {                             /* check mode: pictures of the first failures */
+                static unsigned zdumps;
+                const char *dir = getenv("LUNAR_VIDEO_DUMP");
+                if (dir && *dir && zdumps < 8) {
+                    static uint32_t diff[VV_H][VV_W];
+                    char path[1200];
+                    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
+                        diff[y][x] = ((s_zours[y][x] ^ f->real[y][x]) & 0xFFFFFFu) ? 0xFFFF00FFu
+                                   : 0xFF000000u | ((f->real[y][x] >> 2) & 0x3F3F3Fu);
+                    snprintf(path, sizeof path, "%s/zero-%llu-a-real.ppm", dir, frame); write_ppm(path, (uint32_t (*)[VV_W])f->real, W, H);
+                    snprintf(path, sizeof path, "%s/zero-%llu-b-ours.ppm", dir, frame); write_ppm(path, s_zours, W, H);
+                    snprintf(path, sizeof path, "%s/zero-%llu-c-diff.ppm", dir, frame); write_ppm(path, diff, W, H);
+                    ++zdumps;
+                }
+            }
             s_lay_ok = ok; ++s_lay_serial; BO->serial = s_lay_serial; s_lay_w = W; s_lay_h = H;
             s_bb[0] = s_bb[1] = s_bb[2] = s_bb[3] = -1;
             if (ok && !cut && s_prev_ok && s_csv) check_prev(f, &cmp, &bad, frame);   /* check mode only */
@@ -804,7 +861,8 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
         int gm = 0;
         for (int g = 0; g < s_gn; ++g) gm += s_gdx[g] != D || s_gdy[g] != Dy;
         snprintf(cols, n, ",1,%d,%d,%d,%d,%llu,%llu,%llu,%.3f,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d", ok, cut, D, Dy, d0, cmp, bad, ms,
-                 bad ? s_bb[0] : -1, bad ? s_bb[1] : -1, bad ? s_bb[2] : -1, bad ? s_bb[3] : -1,
+                 bad ? s_bb[0] : !ok ? s_zbb[0] : -1, bad ? s_bb[1] : !ok ? s_zbb[1] : -1,
+                 bad ? s_bb[2] : !ok ? s_zbb[2] : -1, bad ? s_bb[3] : !ok ? s_zbb[3] : -1,
                  D - BO->g[1], Dy - BO->g[3], s_st[0].lag, s_st[1].lag, s_glide_ok, gm);
         return;
     }
@@ -848,13 +906,21 @@ static void observer(void *user, const SegaCDMachine *m, unsigned line)
     VVFrame *f = s_f;
     if (!f || line >= VV_H) return;
     const GVDP *v = &m->vdp;
-    if (line == 0) { f->complete = 0; f->rows = 0; f->bad = 0; f->width = (int)m->width; }
+    if (line == 0) { f->complete = 0; f->rows = 0; f->bad = 0; f->width = (int)m->width;
+                     f->vram0 = fnv(v->vram, sizeof v->vram, 14695981039346656037ull); }
     if ((int)m->width != f->width || f->width > VV_W || f->width <= 0) f->bad = 1;
     if (!f->bad) memcpy(f->real[line], m->pixels[line], (size_t)f->width * sizeof(uint32_t));
     f->h_reg[line]   = reg_hash(v);
     f->h_vsram[line] = fnv(v->vsram, sizeof v->vsram, 14695981039346656037ull);
     f->h_cram[line]  = fnv(v->cram, sizeof v->cram, 14695981039346656037ull);
     f->h_hs[line]    = hs_hash(v, (int)line);
+    if (s_csv) {                                   /* sprite table every line, all VRAM every 16th line */
+        int h40 = (v->reg[12] & 0x81) != 0;
+        uint32_t sb = ((uint32_t)v->reg[5] & (h40 ? 0x7Eu : 0x7Fu)) << 9;
+        size_t sn = (size_t)(h40 ? 640 : 512); if (sn > 0x10000u - sb) sn = 0x10000u - sb;
+        f->h_sat[line] = fnv(&v->vram[sb], sn, 14695981039346656037ull);
+        f->h_vram[line] = (line % 16u == 0) ? fnv(v->vram, sizeof v->vram, 14695981039346656037ull) : 0;
+    }
     f->rows = (int)line + 1;
     int h = gvdp_screen_height(v);
     if ((int)line == h - 1) { f->vdp = *v; f->height = h; f->complete = 1; }
@@ -899,6 +965,18 @@ void lunar_video_frame(const SegaCDMachine *m)
         if (b && first < 0) first = y;
         mask |= b;
     }
+    unsigned logmask = mask;                        /* + 16 sprite table / 32 VRAM changed mid-frame (log only) */
+    s_vram_mid = f->vram0 != fnv(v->vram, sizeof v->vram, 14695981039346656037ull);
+    if (s_csv) {
+        int h40 = (v->reg[12] & 0x81) != 0;
+        uint32_t sb = ((uint32_t)v->reg[5] & (h40 ? 0x7Eu : 0x7Fu)) << 9;
+        size_t sn = (size_t)(h40 ? 640 : 512); if (sn > 0x10000u - sb) sn = 0x10000u - sb;
+        uint64_t fs = fnv(&v->vram[sb], sn, 14695981039346656037ull), fvr = fnv(v->vram, sizeof v->vram, 14695981039346656037ull);
+        for (int y = 0; y < f->height; ++y) {
+            if (f->h_sat[y] != fs) logmask |= 16u;
+            if (y % 16 == 0 && f->h_vram[y] != fvr) logmask |= 32u;
+        }
+    }
     if (!s_csv && !s_layers_want) {                 /* high refresh switched off in the menu */
         s_lay_ok = 0; s_prev_ok = 0; s_pspr_ok = 0; s_glide_ok = 0; s_soft_ok = 0;
         return;
@@ -928,7 +1006,7 @@ void lunar_video_frame(const SegaCDMachine *m)
     layers_frame(f, mask, cols, sizeof cols, (unsigned long long)m->frames);
     soft_picture(f);
     fprintf(s_csv, "%llu,%d,%d,%u,%u,%d,%u,%llu%s\n", (unsigned long long)m->frames, f->width, f->height,
-            (unsigned)(v->reg[11] & 3u), mask, first, diff_rows, diff_px, cols);
+            (unsigned)(v->reg[11] & 3u), logmask, first, diff_rows, diff_px, cols);
     ++s_frames; s_exact += diff_px == 0; ++s_changed[mask & 15u]; s_raster_frames += mask != 0;
     if (f->width == 320) { ++s_w320; s_w320_exact += diff_px == 0; s_w320_raster += mask != 0; }
     else if (f->width == 256) { ++s_w256; s_w256_exact += diff_px == 0; }
@@ -936,6 +1014,9 @@ void lunar_video_frame(const SegaCDMachine *m)
 
 void lunar_video_close(void)
 {
+    if (s_l_frames)
+        fprintf(stderr, "[LUNAR-VIDEO] layered frames %llu of %llu field frames; accepted with VRAM written mid-frame %llu\n",
+                s_l_ok, s_l_frames, s_l_vram_accept);
     if (!s_csv) {
         if (s_dither_frames)
             fprintf(stderr, "[LUNAR-VIDEO] dither blending: %llu px per layered frame (avg over %llu frames)\n",

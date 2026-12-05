@@ -428,3 +428,49 @@ MILESTONE: 240 Hz in towns/dungeons/world map/battles with display clock, two ba
   steady camera v2, plane history, frame chart (F3).
 
 Dec 5 (late): 240 Hz default ON (settings upgrade via hr_v), F1 rows Steady camera + Frame chart (F3 saves), syntax-checked; not run yet. See HANDOFF 'MORNING'.
+
+## Dec 5 afternoon: town cobblestone floor flash (user screenshots, Pyrite-like town by the river)
+User: with Soften Off, standing still then starting to walk on the cobblestones = flash.
+Measured on work/measure/stop16 frame (game res, work/measure/floor/stop16.png), floor
+  x20-90 y150-215: NOT a checker - irregular stones in 2 grey-blues (lum 140 / 87) with
+  very dark mortar dots (lum 10). "Smooth fine patterns" catches 2%. Floor is plane B
+  (VRAM decode: 4,544 of 4,550 px) -> Soften reaches it. Mean lum 117 (Vay cave 21).
+Simulation (~/scratch/floor/lunarfloor.py, eye still at walk start, 0.5 px per 240 Hz
+  picture at 4.82x): start-of-walk flicker Off 19.4 (Vay cave Off 14.2), Light 10.4 (54%),
+  Medium 7.1 (37%), Strong 6.7 (34%); tracking shimmer the same ratios.
+-> Medium (50%) added: Off / Light / Medium / Strong = 0/1/2/3 (128/256 for Medium).
+  Settings hr_v 2: an older file's soften=2 (Strong) becomes 3. Syntax clean, not run yet.
+
+## Dec 5: Gentle start (F1 Easy on the Eyes, off by default, LUNAR_GENTLE_START=1)
+Why: start-of-walk flash = the eye needs ~0.1-0.2 s to start pursuit; meanwhile the floor
+  slides across the retina at full speed (2 px/frame). Medium soften helps by blurring;
+  Gentle start removes the cause without blur.
+How: in steady_axis, a walk starting from standing (axis still >= 8 frames; a reset counts
+  as "not standing") caps the shown speed at s*k/9 for k = 1..9 (0.22 .. 2.0 px, 0.15 s).
+  Lag up to ~8 px -> VM 16, lag clamp 12. Simulation + C harness identical: then a steady
+  2.00 with the game's first pause absorbed. Backups: work/*.before-gentle.
+To compare on the cobblestones: Gentle start + Light / + Off vs Medium alone.
+Dec 5 16:50: user tested Gentle start: 'felt great, almost resolves it'. Defaults now Soften Light + Gentle start ON (both stay as F1 toggles).
+
+Dec 5: battle fallback diagnosis added (check mode only): logged mask +16 = sprite table changed
+  mid-frame, +32 = VRAM changed mid-frame (hash every 16th line); check_zero bbox in bad_x0..y1
+  when the frame fails; LUNAR_VIDEO_DUMP=dir writes zero-<frame>-a-real/b-ours/c-diff.ppm (first 8).
+
+## Dec 5: battle1 results -> two fixes for frames shown without layers
+battle1 (2-3 battles, 14,082 frames): gameplay frames not smoothed 639 = 5.2%:
+  - 252: check_zero mismatch, ALL with VRAM written mid-frame (logmask 32), none with a
+    mid-frame sprite-table change (my SAT theory was wrong). Bands ~24 rows (new tiles
+    reach only the lower lines). Bursts (1-80 frames) through the session.
+  - 387: register change mid-frame (mask 1) -> never layered (Vay gate !mask); 236 of them
+    pixel-identical to the final-state re-render.
+Fixes (lunar_video.c, backup work/lunar_video.c.before-battlediag):
+  - the !mask gate removed: check_zero (layers == real picture) decides.
+  - VRAM hash at line 0 vs end of frame (all modes, ~0.1 ms on the worker): a failed check
+    with VRAM written mid-frame is ACCEPTED (layers = finished state = next frame's look).
+  - exit line "[LUNAR-VIDEO] layered frames X of Y field frames; accepted with VRAM ... Z".
+Expected: battle fallbacks ~5% -> ~1% (the ~151 register frames with real raster changes).
+battle2 (after the fixes): gameplay not smoothed 1.2% -> of those 121 are ONE burst at
+  f1848-1968 (title/loading screen right after the opening, capture refused, not gameplay);
+  in the battles/field only 1 frame (f4543, 110 px raster change) was held. 128 frames
+  accepted with VRAM written mid-frame. Missed refreshes 17 / 12,141, audio 0 faults.
+  -> battle fallbacks effectively solved.
