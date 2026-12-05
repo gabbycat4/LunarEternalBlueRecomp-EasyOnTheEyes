@@ -276,4 +276,153 @@ play5 (Dec 2, with both Z80 patches): NO STOP. 109,251 frames (~30 min), user qu
   License, Working Designs, opening movie (music + voice), title ... OK
   New Game -> movie -> cave, Ruby/Hiro talk (script interpreter SMC) ... OK
   Field control, menu, save (Z80 jump-table SMC) ... OK
-  Gramps joins, Blue Spire (entered, saved inside) ... OK  <- tested up to here (Dec 2)
+  Gramps joins, Blue Spire (entered, saved inside) ... OK  (Dec 2, play6 181,413 f no stop)
+  Blue Spire: Lucia, six floors, boss, back down; world map, towns, Ronfar joins;
+    next town, Lucia kidnapped, about to board the Destiny ... OK  <- tested up to here (Dec 5)
+
+## Dec 5: coverage session play7 (same build as Dec 2, no rebuild)
+play7: 523,419 frames (~2 h 25 min), NO STOP, native only (floor 0/0), audioFaults 0, no
+  underflows/overflows. Blue Spire (Lucia) -> boss -> Ronfar joins -> next town, Lucia
+  kidnapped, about to board the Destiny; saved. Save before: work/bram/blue-spire-lucia-9e51567afd5f.brm;
+  after: build/native/runtime/lunar.brm b5d8802b... (back up as work/bram/destiny-b5d8802b0213.brm).
+  Agreed checkpoint reached (Ronfar) -> start Phase 4 measuring; coverage keeps going in parallel.
+
+## Dec 5: Phase 4 first measurement (look4, user played ~12 min with --motion-log)
+User's eyes (after 2.5 h at 60 Hz on the XG270): the ONE problem is 60 Hz motion blur
+  (LED hold blur). Flashes are fine; patterns less harsh than Vay (not sure) -> soften later,
+  smooth motion first. No cutscene in this sample.
+Scenes (snapshots every 300 f): town (f4500, f30600, f36000), world map (f5700, f18000),
+  tower/shrine interior (f22800), battle desert (f9000), battle on the ship deck (f40800).
+Game picture 256 px wide, full-screen h-scroll, planes A and B scroll TOGETHER (one camera).
+  320 px only on BIOS/license screens.
+Motion (all EVERY frame, whole pixels, even):
+  towns / interiors: camera 2 px/frame (h and v), party sprites 2 px/frame
+  world map:         camera 1 px/frame
+  battles:           background STILL; characters SLIDE 1 px/frame (unlike Vay's battles);
+                     plus 15-px jumps (animation cels / hops: glide must not smear these)
+Why it blurs at 60: 2 px x 4.82 scale = ~10 screen px held 16.7 ms per picture.
+Rhythm math at 240 Hz (4 pictures per game frame):
+  whole game pixels: town 1,0,1,0 / map 1,0,0,0 = stall-jump (BAD, the Lagoon lesson)
+  screen-pixel positions (GPU layers, fractional): town ~2.4 px, map ~1.2 px each picture = EVEN
+  -> Vay's GPU-layer presenter (fractional positions) fits; sprite glide needed in battles.
+Next: first look with the presenter already in the build (LUNAR_HIGH_REFRESH=1) + self-check CSV.
+
+## Dec 5: first 240 look (hr1, LUNAR_HIGH_REFRESH=1 + self-check) -> NOT 240 in the game
+User: no difference from 60, still blurred, scrolling uneven/fast on the Destiny; can't tell
+  without a frame chart.
+Log: 24,006 frames; layered game frames 1,087 (all on 320-px BIOS/title screens), FALLBACK
+  frames 22,794 (95%) = each 60 Hz picture repeated 4x (repeated pictures 91,788). Camera-moving
+  layered frames 0. Dropped 97 / late>1ms 651 -> some game frames shown 3 or 5 refreshes =
+  the uneven feel. Game step avg 5.7 ms (fine).
+CAUSE: lunar_video.c is still Vay's: field_eligible() wants w == 320 (Lunar's game is 256 px),
+  camera = plane B only, plane A/window treated as a still side panel. Lunar: 256 px, planes
+  A and B scroll TOGETHER (one camera) -> every game frame rejected.
+GOOD NEWS: self-check exact in 98.7% of frames (23,717/24,003); mid-frame register changes in
+  ~2% (scattered, first line mostly 0) -> per-frame fallback is fine; layers approach works.
+Next build: (1) Lunar field = 256 px, both planes on the camera (A0/A2 move too; text boxes /
+  HUD: check if window plane or sprites), battle = still planes + sprite glide;
+  (2) on-screen frame chart (new pictures/s, layered %, late/dropped) the user asked for;
+  (3) display-clock pacing per the Lagoon lessons (VSync lock) to stop the 3/5-refresh beats.
+
+## Dec 5: Lunar field layers + frame chart (code, user builds)
+Measured first: look4 regs 17/18 = 0 always (NO window plane), plane A h-scroll == plane B
+  h-scroll in every frame, v-scroll offset constant (0 or -16) -> one camera for both planes.
+lunar_video.c (backup work/lunar_video.c.before-dec5):
+  - field_eligible: 256 or 320 px (was 320 only) -> towns, dungeons, ship, world map AND
+    battles (256 px, full scroll) are layered; battles: camera 0, characters via sprite glide.
+  - plane A gets its own camera (hs entry +0, VSRAM[0]) and margins like plane B
+    (on screen: this frame; margin: last frame's plane A bytes s_pa, else the
+    previous-camera capture, which now also scrolls plane A back). s_A0/s_A2 are margin-size.
+  - window pixels (none in Lunar so far) -> still layers W0/W2 (slots 20/21,
+    LUNAR_LAYER_SLOTS 20 -> 22); moving layers clipped to the non-window rectangle.
+    With A still (DA = DAy = 0) the old Vay layout results.
+  - dither blending also on moving plane A; soft_picture() now for all 256 px frames
+    (consistency rule: fallback pictures get the same softening as layered ones).
+presentation.c (backup work/presentation.c.before-dec5): frame chart, F3 or
+  LUNAR_FRAME_CHART=1: P = pictures/s (last second), S = % smoothed; bars = time since the
+  previous picture (green smoothed, orange repeated, blue plain 60, red > 1.5 refreshes).
+  All presents go through chart_present().
+gcc -fsyntax-only -Wall -Wextra clean (lunar_video.c, presentation.c, standalone.c, lunar_state.c).
+Pacing (display clock / VSync lock): NOT changed yet; decide from the chart + hr2 log.
+
+## Dec 5: hr2/hr3 results + display clock
+hr2: smoother, but the screen FLASHED: my chart left the draw colour white -> every repeated
+  (fallback) picture's SDL_RenderClear painted the borders white. Fixed (chart resets to black;
+  every clear sets black first). Fallbacks in battles: one frame every ~5 s fails check_zero
+  by 300-430 px (no register change; likely a mid-frame SAT/VRAM update) -> correct fallback.
+hr3: no flashing. World map OK; towns/dungeons uneven. Layers fine there (camera 2 px every
+  frame, ~all frames layered, previous-camera check 99%) -> TIMING: late>1ms 14% of
+  pictures, 264 dropped with the timer-paced presenter.
+Display clock (Lagoon method) in presentation.c: when display/59.92 is within 1% of a whole
+  number n (240 -> 4), VSync ON and n pictures per game frame at phases 0, 1/n, ...; the
+  repeat path does the same. Game then runs at display/n = 60.000 Hz (+0.13%, audio DRC).
+  Guard: average group time over 120 frames must be 80-106% of n refreshes, else off for
+  the session (message). Missed refreshes (interval > 1.5 refresh) counted; exit report line.
+  LUNAR_VSYNC_LOCK=0 = old timer path. 144/165 Hz stay on the timer path.
+
+## Dec 5: hr4 -> the GAME's camera stalls + steady camera
+hr4 (user walked up/down in a town): "camera scrolling isn't even, very stuttery".
+  (1) display clock was turned OFF by my guard after ~6 s (107% avg, 24-84 missed refreshes;
+      test ran WITH LUNAR_VIDEO_CHECK = a full extra re-render per frame). Guard relaxed:
+      off only if 2 windows in a row are < 70% or > 130% (broken setup, not a slow frame).
+  (2) THE REAL CAUSE, seen per frame in hr4.csv: walking vertically the game camera moves
+      2 px for ~8 frames then 0 for ONE frame, repeating ("^^^^^^^^.^^^^^^^^."), sometimes
+      longer gaps. Likely a lag frame when a new 16-px map row is loaded. All 4 pictures of
+      that frame stand still -> a visible stutter (worse at 240 because the rest is smooth).
+Steady camera (lunar_video.c steady_axis, LUNAR_STEADY_CAMERA=0 = off): shown camera follows
+  the real one at the walk's average speed (last 9 frames), keeps ~1 frame in hand,
+  v = m + 0.1*(lag - m); never ahead of the real camera, never backwards, eases in at a stop.
+  Planes AND sprites get the same extra shift g(p) = lag_prev + (D - v)*p. Reset on cuts,
+  failed frames, save-state loads, or when plane A/B deltas differ. C version tested on the
+  VM against the Python simulation (identical): 2,2,..,2,0 -> 1.64..1.85 px/frame.
+Test without LUNAR_VIDEO_CHECK from now on (it costs time between pictures).
+
+## Dec 5: hr5 -> missed refreshes while walking = game slows = audio stretches/skips
+hr5: display clock stayed ON, steady camera on. User: up/down "almost perfect", left/right
+  "going crazy", AUDIO skipping/slowing when walking. Log: missed refreshes 1,414 in 5,966
+  game frames, windows up to 110-120% of 4 refreshes while walking -> the game falls below
+  60 Hz -> the audio (paced by the game) stretches and skips.
+Cause: the gap between picture 4 of frame N and picture 1 of N+1 is ONE refresh (4.17 ms),
+  and the main thread did everything there: join, lunar_video_frame (two full captures when
+  the camera moves, layer build, dither blend incl. plane A now, soften, sprite glide,
+  soft_picture = a third capture), audio, then texture uploads.
+Fix (Lagoon lesson "layers on the second core"): TWO BANKS in lunar_video.c (VVOut: all
+  layers, sprite groups, clips, steady-camera shift, soft picture). lunar_frame_job (worker)
+  now runs the game frame AND lunar_video_frame into the hidden bank, while the main thread
+  shows the other; standalone.c calls lunar_video_publish() right after the join (swap; if
+  nothing was built, the bank is marked invalid). Version counter global (no texture
+  version collisions between banks). soft_picture only when the frame has no layers or
+  high refresh is off. lunar_video_cut clears both banks.
+  Backups: work/lunar_video.c.before-banks, work/standalone.c.before-banks.
+
+Dec 5: hr6 = 0 missed refreshes, audio clean; user still sees some skipping walking (both axes).
+  look4: on camera-stall frames EVERYTHING stops (party/NPC sprites too) = true lag frames.
+  CSV now also logs shown_dx/dy (steady camera move), lag_x/y, glide_ok, sprites_moving.
+
+## Dec 5: hr7 -> steady camera v2 (buffer) + plane history
+hr7 (CSV per frame, check mode on the worker now): 3 missed refreshes in 4,138 frames.
+  Pauses during walks every 8..50 frames, irregular (both axes). v1 steady camera: speed
+  2.00 -> 1.62 at each pause, then a step back up to 2.03 when the pause left the 9-frame
+  window; close pauses compound -> the "skip every few seconds" the user sees.
+Tuned offline on the real hr7 sequences (~/scratch/steady_sim.py on the VM): EMA speed
+  variants were worse (buffer can't refill). Buffer design wins: shown camera trails by
+  L = 3 frames of walking (6 px towns, 3 px map), speed = median of last 16 steps, refill
+  v = s + 0.05*(e - s - L), clamp 0..e in the walk direction, walk ends after 3 still frames.
+  hr7 inside walks: speed 1.74..1.99 (y), 1.70..2.00 (x); max frame-to-frame change 0.10
+  (v1: 0.38 / 0.77). C code checked against the simulation (identical numbers).
+VM 8 -> 12 (margin: 2 px + lag up to 8). Plane history: last 6 frames' plane A/B bytes with
+  plane positions; margin pixels come from the newest frame that showed them (trailing edge
+  shown because the camera lags). Cleared on cuts. Backup: work/lunar_video.c.before-buffer.
+Expected side effect: when a walk stops the picture glides on up to ~6 px over ~0.1 s.
+
+## Dec 5: hr8 = FIXED (user: "pretty sure you fixed it", nothing odd seen)
+hr8: 6,161 game frames, display clock on all session, 5 missed refreshes (startup), audio 0
+  faults, main-thread gap between frames avg 0.53 ms (was ~5 ms before the two banks).
+  Vertical walks: 1,790 frames inside walks, 52 game pauses absorbed, speed 1.70..2.00, max
+  frame-to-frame change 0.10, max lag 6.0 px, 0 unsmoothed frames.
+  Horizontal: 1,001 frames, 26 pauses, same 0.10 steps except two edge cases: a pause 4
+  frames after a walk starts (buffer only ~1 px yet -> dip to 1.1) and 3-frame stops
+  (treated as the walk ending). Possible later tweak: refill faster while the buffer is
+  still small at walk start.
+MILESTONE: 240 Hz in towns/dungeons/world map/battles with display clock, two banks,
+  steady camera v2, plane history, frame chart (F3).

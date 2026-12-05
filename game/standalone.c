@@ -33,7 +33,12 @@
  * thread shows the previous frame's pictures (240 Hz needs ~16 ms of
  * presentation per frame; the game step takes ~8-9 ms). */
 static M68kStepResult lunar_job_result;
-static void lunar_frame_job(void *machine) { lunar_job_result = segacd_machine_run_frame((SegaCDMachine *)machine); }
+/* The worker also builds the frame's 240 Hz layers (lunar_video.c, hidden bank) so the main
+ * thread only hands out pictures; the presenter keeps showing the previous bank meanwhile. */
+static void lunar_frame_job(void *machine) {
+    lunar_job_result = segacd_machine_run_frame((SegaCDMachine *)machine);
+    if (lunar_job_result == M68K_STEP_OK) lunar_video_frame((SegaCDMachine *)machine);
+}
 
 extern const SegaCDNativeProgram *segacd_standalone_program(void);
 extern void segacd_standalone_qualify_regions(SegaCDMachine *);
@@ -404,7 +409,8 @@ int main(int argc,char **argv)
             if(result!=M68K_STEP_OK){fprintf(stderr,"Native execution stopped result=%u cpu=%u main=%06X sub=%06X Z80=%04X miss=%04X at Subclock=%llu\n",result,machine.coordinator.last_cpu,machine.coordinator.cpu[0].state.regs.PC,machine.coordinator.cpu[1].state.regs.PC,machine.z80.state.pc,machine.z80.miss_pc,(unsigned long long)machine.coordinator.device_time);exit_code=3;break;}
             lunar_motion_frame(&machine);
             lunar_ramlog_frame(&machine);
-            lunar_video_frame(&machine);
+            if(!game_worker)lunar_video_frame(&machine);
+            lunar_video_publish();          /* worker joined: its layers become the shown ones */
             lunar_mods_frame();          /* between frames: the worker is joined */
             SegaCDNativeAudioResult ar=segacd_native_audio_finish_frame(audio,machine.frames*896040u,(uint32_t)machine.frames,!headless);
             if(ar!=SEGACD_NATIVE_AUDIO_OK){fprintf(stderr,"Audio stopped result=%u at frame=%llu\n",ar,(unsigned long long)machine.frames);exit_code=3;break;}

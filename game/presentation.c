@@ -68,7 +68,155 @@ struct SegaCDPresentation {
     unsigned long long hr_pictures, hr_frames, hr_dropped, hr_late, hr_fallback, hr_repeats;
     double hr_late_max_ms, hr_step_max_ms, hr_step_sum_ms, hr_rate;
     unsigned hr_steps, hr_log_pictures;
+    /* Frame chart (F3 or LUNAR_FRAME_CHART=1): every picture's time and kind. */
+    int chart_on;
+    unsigned chart_head, chart_count;
+    uint64_t chart_t[512];
+    uint8_t chart_kind[512];                  /* 1 smoothed (layers), 2 repeated picture, 3 plain */
+    /* Display clock (Dec 5, Lagoon method): VSync on, the monitor paces every picture and
+     * n = display/60 pictures per game frame at phases 0, 1/n, ... Only when the display
+     * rate is a whole multiple of the game rate (within 1%: 240, 120, 60 Hz). Guard: if
+     * the pictures don't come one refresh apart on average (VSync ignored or a compositor
+     * syncing twice), it turns itself off for the session. LUNAR_VSYNC_LOCK=0 = off. */
+    int vl_allowed, vsync_on, vl_announced;
+    uint64_t vl_last;
+    double vl_sum; unsigned vl_cnt, vl_bad_windows;
+    unsigned long long vl_missed, vl_frames;
 };
+
+/* ------------------------------------------------------------------ frame chart
+ * Top-left overlay drawn into every picture: "P" = pictures per second over the
+ * last second, "S" = % of those pictures that were smoothed (in-between layers),
+ * and one bar per picture (newest at the right): height = time since the picture
+ * before, green = smoothed, orange = a repeated game picture, blue = plain 60 Hz
+ * path, red = a gap longer than 1.5 display refreshes (a hitch). The thin line is
+ * one refresh at the display's rate. */
+static const uint8_t chart_font[][5] = {
+    {7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},
+    {7,4,7,1,7},{7,4,7,5,7},{7,1,1,1,1},{7,5,7,5,7},{7,5,7,1,7},
+    {6,5,6,4,4} /* P */, {7,4,7,1,7} /* S (as 5) */, {5,1,2,4,5} /* % */, {0,0,0,0,0} };
+static void chart_glyph(SDL_Renderer *r, int g, int x, int y)
+{
+    for (int row = 0; row < 5; ++row) for (int col = 0; col < 3; ++col)
+        if (chart_font[g][row] & (4 >> col)) { SDL_Rect d = {x + col, y + row, 1, 1}; SDL_RenderFillRect(r, &d); }
+}
+static int chart_text(SDL_Renderer *r, int x, int y, int letter, unsigned value, int percent)
+{
+    chart_glyph(r, letter, x, y); x += 5;
+    char buf[16]; int n = snprintf(buf, sizeof buf, "%u", value);
+    for (int i = 0; i < n; ++i) { chart_glyph(r, buf[i] - '0', x, y); x += 4; }
+    if (percent) { chart_glyph(r, 12, x, y); x += 4; }
+    return x;
+}
+static double display_rate(SegaCDPresentation *p);
+static void set_vsync(SegaCDPresentation *p, int on)
+{
+    if (p->vsync_on == on) return;
+    if (SDL_RenderSetVSync(p->renderer, on) != 0)
+        fprintf(stderr, "[LUNAR-PRESENT] VSync %s failed: %s\n", on ? "on" : "off", SDL_GetError());
+    p->vsync_on = on; p->vl_last = 0;
+    frame_pacer_reset(&p->pacer);
+    presentation_clock_reset(&p->clock);
+}
+/* Pictures per game frame with the display as the clock, 0 = use the timer path. */
+static int vlock_n(SegaCDPresentation *p, double rate)
+{
+    if (!p->vl_allowed || rate < 50.0) return 0;
+    const double game = 53693175.0 / 896040.0;          /* 59.92 Hz */
+    int n = (int)(rate / game + 0.5);
+    if (n < 1) return 0;
+    double err = rate / n - game; if (err < 0) err = -err;
+    if (err / game > 0.01) return 0;                     /* 144, 165 Hz ...: timer path */
+    if (!p->vl_announced) {
+        fprintf(stderr, "[LUNAR-PRESENT] display clock ON: VSync, %.2f Hz = %d pictures per game frame "
+                "(game runs at %.3f Hz)\n", rate, n, rate / n);
+        p->vl_announced = 1;
+    }
+    return n;
+}
+/* After the n pictures of one game frame: guard + log. */
+static void vlock_account(SegaCDPresentation *p, int n, double rate)
+{
+    uint64_t now = SDL_GetPerformanceCounter();
+    ++p->vl_frames;
+    if (p->vl_last) {
+        double ms = (double)(now - p->vl_last) * 1000.0 / (double)p->frequency, expect = n * 1000.0 / rate;
+        if (ms < expect * 3.0) { p->vl_sum += ms / expect; ++p->vl_cnt; }
+    }
+    p->vl_last = now;
+    if (p->vl_cnt >= 120) {
+        double r = p->vl_sum / p->vl_cnt;
+        /* Only a broken setup turns it off (VSync ignored ~25-50%, a compositor syncing
+         * twice ~200%), twice in a row; a few missed refreshes (loading, a heavy frame) don't. */
+        int bad = r < 0.70 || r > 1.30;
+        p->vl_bad_windows = bad ? p->vl_bad_windows + 1 : 0;
+        if (bad && p->vl_bad_windows >= 2) {
+            fprintf(stderr, "[LUNAR-PRESENT] display clock OFF for this session: game frames took %.0f%% of "
+                    "%d refreshes on average (VSync %s); back to the timer\n", r * 100.0, n,
+                    r < 0.8 ? "not honoured" : "slower than the display");
+            p->vl_allowed = 0; set_vsync(p, 0);
+        } else if (p->hr_log)
+            fprintf(stderr, "[LUNAR-PRESENT] display clock: %u game frames at %.1f%% of %d refreshes, missed refreshes %llu%s\n",
+                    p->vl_cnt, r * 100.0, n, p->vl_missed, bad ? " (unusual, watching)" : "");
+        p->vl_sum = 0.0; p->vl_cnt = 0;
+    }
+}
+static void chart_draw(SegaCDPresentation *p)
+{
+    if (!p->chart_on) return;
+    SDL_Renderer *r = p->renderer;
+    uint64_t f = p->frequency, now = SDL_GetPerformanceCounter();
+    double rate = display_rate(p), period_ms = 1000.0 / (rate > 1.0 ? rate : 60.0);
+    unsigned pics = 0, smooth = 0;
+    for (unsigned i = 0; i < p->chart_count; ++i) {
+        unsigned k = (p->chart_head + 512u - 1u - i) & 511u;
+        if (now - p->chart_t[k] > f) break;
+        ++pics; smooth += p->chart_kind[k] == 1;
+    }
+    const int N = 100, X = 2, Y = 2, GH = 24;
+    SDL_RenderSetClipRect(r, NULL);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 170);
+    SDL_Rect bg = {X, Y, N + 4, GH + 11};
+    SDL_RenderFillRect(r, &bg);
+    SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
+    int tx = chart_text(r, X + 2, Y + 2, 10, pics, 0);
+    chart_text(r, tx + 6, Y + 2, 11, pics ? smooth * 100u / pics : 0u, 1);
+    int base = Y + 9 + GH;
+    double px_per_ms = (double)GH / (period_ms * 5.0 > 34.0 ? 34.0 : period_ms * 5.0);  /* 5 refreshes tall (max 34 ms) */
+    for (int i = 0; i < N && (unsigned)i + 1 < p->chart_count; ++i) {
+        unsigned k = (p->chart_head + 512u - 1u - (unsigned)i) & 511u, k0 = (k + 511u) & 511u;
+        double ms = (double)(p->chart_t[k] - p->chart_t[k0]) * 1000.0 / (double)f;
+        int h = (int)(ms * px_per_ms + 0.5); if (h < 1) h = 1; if (h > GH) h = GH;
+        if (ms > period_ms * 1.5) SDL_SetRenderDrawColor(r, 255, 60, 60, 255);
+        else if (p->chart_kind[k] == 1) SDL_SetRenderDrawColor(r, 80, 230, 80, 255);
+        else if (p->chart_kind[k] == 2) SDL_SetRenderDrawColor(r, 255, 170, 40, 255);
+        else SDL_SetRenderDrawColor(r, 90, 150, 255, 255);
+        SDL_Rect b = {X + 2 + N - 1 - i, base - h, 1, h};
+        SDL_RenderFillRect(r, &b);
+    }
+    SDL_SetRenderDrawColor(r, 255, 255, 255, 110);
+    int ly = base - (int)(period_ms * px_per_ms + 0.5);
+    SDL_RenderDrawLine(r, X + 2, ly, X + 1 + N, ly);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);   /* Dec 5 bug: a white draw colour left here made the
+                                                  next SDL_RenderClear paint the borders white */
+}
+/* Every picture goes out through here: overlay, present, record. */
+static void chart_present(SegaCDPresentation *p, int kind)
+{
+    chart_draw(p);
+    SDL_RenderPresent(p->renderer);
+    uint64_t t = SDL_GetPerformanceCounter();
+    if (p->vsync_on == 1 && p->chart_count) {
+        double ms = (double)(t - p->chart_t[(p->chart_head + 511u) & 511u]) * 1000.0 / (double)p->frequency;
+        if (ms > 1500.0 / display_rate(p) && ms < 100.0) ++p->vl_missed;
+    }
+    p->chart_t[p->chart_head] = t;
+    p->chart_kind[p->chart_head] = (uint8_t)kind;
+    p->chart_head = (p->chart_head + 1u) & 511u;
+    if (p->chart_count < 512u) ++p->chart_count;
+}
 
 static char *copy_string(const char *value) {
     size_t length;
@@ -533,6 +681,11 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
         const char *hr = getenv("LUNAR_HIGH_REFRESH"), *lg = getenv("LUNAR_PRESENT_LOG");
         (void)hr;   /* LUNAR_HIGH_REFRESH is applied with the menu switches below */
         presentation->hr_log = lg && *lg == '1';
+        const char *vl = getenv("LUNAR_VSYNC_LOCK");
+        presentation->vl_allowed = !(vl && *vl == '0');
+        presentation->vsync_on = -1;                    /* unknown until the first set_vsync */
+        const char *ch = getenv("LUNAR_FRAME_CHART");
+        presentation->chart_on = ch && *ch == '1';
     }
     const char *timing = getenv("GENESIS_PRESENT_TIMING");
     if (timing && *timing && *timing != '0')
@@ -640,6 +793,9 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
                 presentation->hr_pictures, presentation->hr_dropped, presentation->hr_late, presentation->hr_late_max_ms,
                 presentation->hr_fallback, presentation->hr_repeats, presentation->hr_steps ? presentation->hr_step_sum_ms / presentation->hr_steps : 0.0,
                 presentation->hr_step_max_ms);
+    if (presentation->vl_frames)
+        fprintf(stderr, "[LUNAR-PRESENT] display clock: %llu game frames, missed refreshes %llu%s\n",
+                presentation->vl_frames, presentation->vl_missed, presentation->vl_allowed ? "" : " (turned off by the guard)");
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
     segacd_presentation_ui_destroy(presentation->ui);
     genesis_hd_gpu_destroy(presentation->hd_gpu);
@@ -669,6 +825,13 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
     }
     was_open = segacd_presentation_ui_is_open(presentation->ui);
     was_draining = presentation->block_until_release;
+    if (event->type == SDL_KEYDOWN && event->key.keysym.scancode == SDL_SCANCODE_F3) {
+        if (!event->key.repeat) {
+            presentation->chart_on = !presentation->chart_on;
+            fprintf(stderr, "[LUNAR-PRESENT] frame chart %s (F3)\n", presentation->chart_on ? "on" : "off");
+        }
+        return 1;
+    }
     if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
         SDL_Scancode key = event->key.keysym.scancode;
         int pressed = event->type == SDL_KEYDOWN;
@@ -882,6 +1045,23 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
         double step = (double)(ready - p->hr_return_at) * 1000.0 / (double)p->frequency;
         if (step < 100.0) { p->hr_step_sum_ms += step; ++p->hr_steps; if (step > p->hr_step_max_ms) p->hr_step_max_ms = step; }
     }
+    int vn = vlock_n(p, rate);
+    if (vn) {                                                    /* the display is the clock */
+        set_vsync(p, 1);
+        int shown = 0;
+        for (int k = 0; k < vn; ++k) {
+            int n = lunar_video_layers((double)k / vn, L, LUNAR_LAYER_SLOTS, width, height);
+            if (n <= 0 || !draw_layers(p, L, n, width, height)) break;
+            chart_present(p, 1);
+            ++shown; ++p->hr_pictures;
+        }
+        if (!shown) return 0;
+        vlock_account(p, vn, rate);
+        ++p->hr_frames;
+        p->hr_return_at = SDL_GetPerformanceCounter();
+        return 1;
+    }
+    set_vsync(p, 0);
     uint64_t guest = frame_pacer_deadline(&p->pacer, ready);
     double guest_period = (double)p->frequency * 896040.0 / 53693175.0;
     uint64_t display_period = (uint64_t)((double)p->frequency / rate);
@@ -899,13 +1079,13 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
             if (late > 1.0) ++p->hr_late;
             if (late > p->hr_late_max_ms) p->hr_late_max_ms = late;
         }
-        SDL_RenderPresent(p->renderer);
+        chart_present(p, 1);
         ++shown; ++p->hr_pictures;
     }
     if (!shown) {                                                /* everything was overdue: show the frame now */
         int n = lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height);
         if (n <= 0 || !draw_layers(p, L, n, width, height)) return 0;
-        SDL_RenderPresent(p->renderer);
+        chart_present(p, 1);
         ++p->hr_pictures;
     }
     ++p->hr_frames;
@@ -990,6 +1170,7 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
                           upload_pitch) != 0)
         return 0;
     SDL_RenderSetLogicalSize(presentation->renderer, width, height);
+    SDL_SetRenderDrawColor(presentation->renderer, 0, 0, 0, 255);
     if (SDL_RenderClear(presentation->renderer) != 0) return 0;
     if (SDL_RenderCopy(presentation->renderer, frame_texture, NULL,
                        NULL) != 0)
@@ -1002,7 +1183,23 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
      * variable-refresh swings between maps and battles). Nothing changes on screen. */
     double repeat_rate = (presentation->running && presentation->high_refresh && !ui_open && !presentation->fast)
                          ? display_rate(presentation) : 0.0;
+    int rvn = repeat_rate >= 70.0 ? vlock_n(presentation, repeat_rate) : 0;
+    if (rvn) {                       /* same picture on each of the n refreshes, display as the clock */
+        set_vsync(presentation, 1);
+        for (int k = 0; k < rvn; ++k) {
+            if (k && (SDL_SetRenderDrawColor(presentation->renderer, 0, 0, 0, 255) != 0 ||
+                      SDL_RenderClear(presentation->renderer) != 0 ||
+                      SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0)) break;
+            chart_present(presentation, 2);
+            ++presentation->hr_repeats;
+        }
+        vlock_account(presentation, rvn, repeat_rate);
+        presentation->width = width;
+        presentation->height = height;
+        return 1;
+    }
     if (repeat_rate >= 70.0) {
+        set_vsync(presentation, 0);
         deadline = frame_pacer_deadline(&presentation->pacer, ready);
         double guest_period = (double)presentation->frequency * 896040.0 / 53693175.0;
         uint64_t display_period = (uint64_t)((double)presentation->frequency / repeat_rate);
@@ -1011,23 +1208,25 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
         while (presentation_clock_next(&presentation->clock, deadline, guest_period, &at, &phase)) {
             uint64_t now = SDL_GetPerformanceCounter();
             if (now > at && now - at > display_period) continue;
-            if (shown && (SDL_RenderClear(presentation->renderer) != 0 ||
+            if (shown && (SDL_SetRenderDrawColor(presentation->renderer, 0, 0, 0, 255) != 0 ||
+                          SDL_RenderClear(presentation->renderer) != 0 ||
                           SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0)) break;
             genesis_host_wait_until(at, presentation->frequency);
-            SDL_RenderPresent(presentation->renderer);
+            chart_present(presentation, 2);
             ++shown; ++presentation->hr_repeats;
         }
-        if (!shown) SDL_RenderPresent(presentation->renderer);
+        if (!shown) chart_present(presentation, 2);
         presentation->width = width;
         presentation->height = height;
         return 1;
     }
     if (presentation->running) {
+        set_vsync(presentation, 0);
         deadline = frame_pacer_deadline(&presentation->pacer, ready);
         genesis_host_park_until(deadline, presentation->frequency);
     }
     uint64_t submit = presentation->timing ? SDL_GetPerformanceCounter() : 0;
-    SDL_RenderPresent(presentation->renderer);
+    chart_present(presentation, 3);
     if (presentation->timing && presentation->running &&
         presentation->timing_count < SEGACD_PRESENT_SAMPLES) {
         SegaCDPresentSample *s = &presentation->timing[presentation->timing_count++];

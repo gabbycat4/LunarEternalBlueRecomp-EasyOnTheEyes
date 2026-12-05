@@ -39,3 +39,16 @@ end first). Template: ~/Projects/VayRecomp (v0.2.0).
 ## Later
   Release-safe capture profile for New Game (scripted pads), in-game save backups per area,
   Phase 3 checks vs jgenesis, then Phase 4-7 per the plan.
+
+## Status Dec 5 (night): 240 Hz WORKS (field + battles), user-approved smoothness
+  Coverage: played to the Destiny (Lucia kidnapped), save work/bram/destiny-b5d8802b0213.brm.
+  240 Hz: lunar_video.c = Lunar field layers (256 px, planes A+B on one camera), two banks
+  built on the worker thread, steady camera v2 (buffer) + plane history; presentation.c =
+  display clock (VSync, 4 pictures per game frame at 240 Hz, guard), frame chart F3.
+  Run: env LUNAR_HIGH_REFRESH=1 ./build/native/runtime/LunarRecomp --bios ... --disc work/lunar.sgcd
+  (high refresh still defaults OFF in presentation.c until we flip it).
+## Next
+  - make High refresh default ON; F1 rows for Steady camera + frame chart
+  - battles: ~1 frame every 5 s falls back (300-430 px mismatch, likely mid-frame SAT/VRAM)
+  - plasma TV mode (60 Hz, display clock already there: n = 1), Screen row Monitor/TV/TV fill
+  - soften default (user: patterns less harsh than Vay -> maybe Off), coverage continues
