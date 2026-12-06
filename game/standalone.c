@@ -43,6 +43,22 @@ extern int lunar_fast_read;                    /* presentation.c: Fast disc load
  * doors) is a frozen-screen load, so: boost (75 + 3x75 sectors/s) only after the game's
  * picture has stayed identical for 4 frames; any change -> original speed next frame. */
 static uint64_t still_hash; static unsigned still_frames;
+/* LUNAR BATTLE SIGNATURE (Dec 6, look4.mot, 12 min: town, map, menus, 4 battles): video regs
+ * are identical in battles and fields; only battles keep plane A at 0,0 with plane B 16 px
+ * up (VSRAM A - B = -16). Matched exactly the 4 battles (100-206, 221-287, 308-358,
+ * 661-701 s), never anything else. 30 frames in a row start a battle (no transition frame
+ * can trigger fast-forward); one frame without it ends the battle at once. */
+static unsigned battle_run;
+static int lunar_battle_frame(const SegaCDMachine *m)
+{
+    const GVDP *v = &m->vdp;
+    unsigned hs = ((unsigned)v->reg[13] & 0x3Fu) << 10;
+    unsigned ah = (((unsigned)v->vram[hs & 0xFFFFu] << 8) | v->vram[(hs + 1) & 0xFFFFu]) & 0x3FFu;
+    unsigned av = v->vsram[0] & 0x3FFu, bv = v->vsram[1] & 0x3FFu;
+    int sig = m->width == 256 && ah == 0 && av == 0 && ((av - bv) & 0x3FFu) == 1008u;
+    battle_run = sig ? battle_run + 1 : 0;
+    return battle_run >= 30;
+}
 static void fast_read_frame(const SegaCDMachine *m)
 {
     uint64_t h = 1469598103934665603ull;
@@ -53,7 +69,7 @@ static void fast_read_frame(const SegaCDMachine *m)
     segacd_cdd_read_boost = lunar_fast_read && still_frames >= 4 ? 3u : 1u;
 }
 static uint64_t tl_now(void){return SDL_GetPerformanceCounter()*1000000ull/SDL_GetPerformanceFrequency();}
-static uint64_t tl_job_us;                     /* worker: game frame + layer build, us */
+static uint64_t tl_job_us, tl_game_us;         /* worker: game frame + layer build / game frame only, us */
 /* LUNAR_CD_LOG=file.csv (Dec 5, load-time study): one row per frame with what the CD drive
  * did - status (0 stop 1 play 2 seek 3 scan 4 pause ...), LBA, data/audio sectors delivered
  * this frame - plus whether the picture changed (to tell loading from the game's own effects). */
@@ -76,6 +92,7 @@ static void cd_log_frame(const SegaCDMachine *m)
 static void lunar_frame_job(void *machine) {
     uint64_t t0 = lunar_timing_log ? tl_now() : 0;
     lunar_job_result = segacd_machine_run_frame((SegaCDMachine *)machine);
+    if (lunar_timing_log) tl_game_us = tl_now() - t0;
     if (lunar_job_result == M68K_STEP_OK) lunar_video_frame((SegaCDMachine *)machine);
     if (lunar_timing_log) tl_job_us = tl_now() - t0;
 }
@@ -363,8 +380,8 @@ int main(int argc,char **argv)
     /* Battle fast-forward (wishlist 2): in a battle with Battle speed > Normal, one shown
      * frame starts a GROUP; more frames run back to back (no picture) until the chosen speed
      * is reached or one more frame would not fit before the next display deadline. Sound of
-     * a group is squeezed into one frame (lunar_ff.c). Battle = 256 px + cell h-scroll
-     * (measured: only battles use that combination). Worker-thread mode only. */
+     * a group is squeezed into one frame (lunar_ff.c). Battle = lunar_battle_frame() (Lunar's
+     * own signature, see there). Worker-thread mode only. */
     int ff_in=0,ff_count=0,ff_group_done=1;uint64_t ff_frame_ticks=0;
     if(game_worker) {
         shown=(uint32_t*)malloc(sizeof machine.pixels);
@@ -437,6 +454,8 @@ int main(int argc,char **argv)
             if(game_worker) {
                 /* Frame N runs on the worker; meanwhile the pictures of frame N-1 are shown. */
                 uint64_t tl_start = lunar_timing_log ? tl_now() : 0;
+                /* fast-forward: is the frame about to run the last of its group (= shown)? */
+                lunar_video_set_shown_hint(!ff_in || ff_count+1>=segacd_presentation_battle_speed(presentation));
                 genesis_worker_start(game_worker,lunar_frame_job,&machine);
                 int shown_ok=1;
                 uint64_t ff_t0=SDL_GetPerformanceCounter();
@@ -450,9 +469,10 @@ int main(int argc,char **argv)
                 genesis_worker_join(game_worker);
                 if(lunar_timing_log) {
                     uint64_t tl_joined=tl_now();
-                    fprintf(lunar_timing_log,"F %llu %llu pre %llu present %llu joinwait %llu job %llu\n",
+                    fprintf(lunar_timing_log,"F %llu %llu pre %llu present %llu joinwait %llu job %llu game %llu\n",
                         (unsigned long long)machine.frames,(unsigned long long)tl_start,(unsigned long long)(tl_start-tl_top),
-                        (unsigned long long)(tl_presented-tl_start),(unsigned long long)(tl_joined-tl_presented),(unsigned long long)tl_job_us);
+                        (unsigned long long)(tl_presented-tl_start),(unsigned long long)(tl_joined-tl_presented),(unsigned long long)tl_job_us,
+                        (unsigned long long)tl_game_us);
                 }
                 result=lunar_job_result;
                 if(ff_in&&!ff_group_done) {                 /* a frame with no picture: learn its cost */
@@ -493,9 +513,13 @@ int main(int argc,char **argv)
             }
         }
         if(game_worker&&run) {
-            int battle=machine.width==256&&(machine.vdp.reg[11]&3u)==2u;
+            int battle=lunar_battle_frame(&machine);
             int want=battle&&segacd_presentation_battle_speed(presentation)>1;
-            if(want!=ff_in){lunar_ff_audio_accumulate(want);ff_in=want;ff_count=0;}
+            if(want!=ff_in){
+                lunar_ff_audio_accumulate(want);ff_in=want;ff_count=0;
+                lunar_video_set_fast(want);   /* soft picture for every frame while fast (same look) */
+                fprintf(stderr,"[LUNAR-FF] battle fast-forward %s (x%d)\n",want?"on":"off",segacd_presentation_battle_speed(presentation));
+            }
             if(ff_in) {
                 int speed=segacd_presentation_battle_speed(presentation);
                 uint64_t deadline=segacd_presentation_next_deadline(presentation);

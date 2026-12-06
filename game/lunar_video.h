@@ -26,6 +26,11 @@ void lunar_video_set_soften(int level);
 void lunar_video_set_steady(int on);
 /* Gentle start: the camera eases in over 0.15 s when a walk starts from standing (needs Steady camera). */
 void lunar_video_set_gentle(int on);
+/* Battle fast-forward running: the presenter shows the plain (softened) picture, so build it every frame. */
+void lunar_video_set_fast(int on);
+/* Fast-forward: will the frame about to run be shown? 0 = skip all picture work for it
+ * (it is never presented); 1 = build only what the plain path shows (soft picture). */
+void lunar_video_set_shown_hint(int shown);
 /* The game's own picture of the latest frame with "Soften busy floors" applied to
  * its background (plane B) pixels, for pictures shown without layers: battles and
  * the effect frames around them. Sprites and plane A stay sharp. Stride

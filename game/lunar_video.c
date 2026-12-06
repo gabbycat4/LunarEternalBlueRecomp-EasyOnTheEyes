@@ -725,6 +725,10 @@ static int s_steady = -1;
 #define GS_RAMP 9
 static int s_gentle;
 void lunar_video_set_gentle(int on) { s_gentle = on != 0; }
+static int s_fast;                             /* battle fast-forward running (main thread sets, builder reads) */
+void lunar_video_set_fast(int on) { s_fast = on != 0; }
+static int s_shown_hint = 1;
+void lunar_video_set_shown_hint(int shown) { s_shown_hint = shown != 0; }
 static void steady_reset(void) { memset(s_st, 0, sizeof s_st); memset(BO->g, 0, sizeof BO->g); }
 void lunar_video_set_steady(int on) { s_steady = on != 0; }   /* read by the builder next frame */
 /* v2 (Dec 5, tuned on hr7.csv = the user's town walk): the pauses come every 8..50 frames,
@@ -1022,6 +1026,11 @@ void lunar_video_frame(const SegaCDMachine *m)
             if (y % 16 == 0 && f->h_vram[y] != fvr) logmask |= 32u;
         }
     }
+    if (!s_csv && s_fast) {                         /* battle fast-forward (Dec 6, ff1: 11 ms/frame with layers) */
+        s_lay_ok = 0; s_prev_ok = 0; s_pspr_ok = 0; s_glide_ok = 0; steady_reset(); hist_clear();
+        if (s_shown_hint) soft_picture(f); else s_soft_ok = 0;   /* only the shown frame's picture */
+        return;
+    }
     if (!s_csv && !s_layers_want) {                 /* high refresh switched off in the menu */
         s_lay_ok = 0; s_prev_ok = 0; s_pspr_ok = 0; s_glide_ok = 0; s_soft_ok = 0;
         return;
@@ -1029,7 +1038,7 @@ void lunar_video_frame(const SegaCDMachine *m)
     if (!s_csv) {                                   /* production: layers only */
         char cols[256];
         layers_frame(f, mask, cols, sizeof cols, (unsigned long long)m->frames);
-        if (!s_lay_ok || !s_layers_want) soft_picture(f);   /* only pictures shown without layers need it */
+        if (!s_lay_ok || !s_layers_want || s_fast) soft_picture(f);   /* pictures shown without layers need it */
         else s_soft_ok = 0;
         return;
     }

@@ -120,3 +120,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 ## Dec 6 00:37 - task 1 DONE (character stutter): party screen-anchored (no steady shift),
   steady camera v3 (town entrance), Fast disc 4x reads only on frozen loading screens.
   Tools added: LUNAR_SPRITE_LOG, LUNAR_TIMING_LOG. NEXT: task 2 battle fast-forward.
+
+## Dec 6 00:51 - task 2 DONE (battle fast-forward: F1 Gameplay -> Battle speed, Lunar battle
+  signature VSRAM A-B=-16 + plane A at 0,0, 30-frame start). User now play-testing (task 5).
+  NEXT when back: task 3 reduced battles (LunarUnworked diff, romhacking.net), then 4 PS3 pad.
+  PLAY: ./build/native/runtime/LunarRecomp --bios "Sega CD (U) - Model 1 v1.10 (1992).bin" --disc work/lunar.sgcd

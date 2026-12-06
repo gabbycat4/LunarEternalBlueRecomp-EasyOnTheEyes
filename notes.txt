@@ -545,3 +545,16 @@ cd5 (frozen-screen boost): user "worked incredibly" - town entry smooth with Fas
   Battle-exit waits 5.0-5.2 s (cd4 5.1, original 6.2) -> savings kept. 16 missed refreshes
   in 9,586 frames, audio 0 faults. TASK 1 (character stutter) DONE: anchor fix + steady v3
   + read boost only on frozen screens.
+
+## Dec 6: task 2 battle fast-forward
+Battle signature (look4.mot): regs identical field vs battle; battles = 256 px, plane A
+  h/v scroll 0, VSRAM A - B = -16 (1008). Exactly the 4 battles in 12 min, no false hits.
+  lunar_battle_frame() in standalone.c: 30 frames in a row to start, 1 frame to end.
+Port: Vay's group logic + lunar_ff.c sound wrap were still in place; F1 Gameplay -> Battle
+  speed (Normal/2x/3x/4x) re-added; while fast: present_layered returns 0 (plain path, timer
+  pacing, one picture per group, Vay behaviour) and the builder makes the soft picture every
+  frame (lunar_video_set_fast) so the battle keeps its softening. Log: [LUNAR-FF] on/off.
+  Backups work/*.before-ff.
+ff1: x3 reached only ~1.3x: worker 11 ms/frame (game + layers). Fix: in fast-forward the
+  builder skips all picture work for frames not shown (shown hint from the group count) and
+  builds only the soft picture for the shown one. ff2: user "it worked". Task 2 DONE.

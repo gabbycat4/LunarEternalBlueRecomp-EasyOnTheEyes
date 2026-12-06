@@ -587,6 +587,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.fast_disc", "Loading", "Fast disc loading",
      "Shorter waits when the game loads from the disc (going into battle, doors, menus). Fast seek: the drive finds data instantly. Fast seek + read: on loading screens (picture standing still) data also arrives 4 times faster; while you play it stays at drive speed so walking stays smooth. Off = the original Sega CD drive speed.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_fast_disc_names, 3, NULL},
+    {"lunar.battle_speed", "Gameplay", "Battle speed",
+     "Battles run faster: 2x, 3x or 4x game speed (as fast as your computer allows), the sound sped up too (higher pitch). Only during battles; walking, towns and cutscenes stay normal.",
+     RECOMP_RUNTIME_UI_CHOICE, 1, 4, 1, lunar_speed_names, 4, NULL},
     {"lunar.high_refresh", "Video", "High refresh rate",
      "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
@@ -1114,6 +1117,7 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
     double rate = display_rate(p);
     p->hr_rate = rate;
     if (rate < 70.0) return 0;                                   /* a 60 Hz display gains nothing */
+    if (p->fast) return 0;      /* battle fast-forward: one plain picture per group (Vay path), no in-betweens */
     if (lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height) <= 0) { if (p->hr_frames) ++p->hr_fallback; return 0; }
     uint64_t ready = SDL_GetPerformanceCounter();
     if (p->hr_return_at && ready > p->hr_return_at) {           /* game step since the last layered return */
