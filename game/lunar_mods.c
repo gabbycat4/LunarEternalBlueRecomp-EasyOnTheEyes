@@ -24,6 +24,8 @@ static int s_last[NSLOT], s_run[NSLOT], s_gap[NSLOT];
 static int s_lock = -1;
 static unsigned long long s_steps, s_put_back, s_locks;
 static unsigned s_frame;
+static int s_dash_on = 1, s_dashing;             /* world map dash, below */
+static unsigned long long s_dash_frames, s_dash_starts;
 
 void lunar_mods_init(void)
 {
@@ -79,7 +81,46 @@ void lunar_mods_frame(uint8_t *word, unsigned word_bytes, int in_battle)
 }
 void lunar_mods_report(void)
 {
+    if (s_dash_starts)
+        fprintf(stderr, "[LUNAR-MODS] world map dash: used %llu times, %llu frames\n", s_dash_starts, s_dash_frames);
     if (s_steps || s_locks)
         fprintf(stderr, "[LUNAR-MODS] random battles %s: counter found %llu times, steps %llu, put back %llu\n",
                 s_level == 0 ? "Normal" : s_level == 1 ? "Half" : s_level == 2 ? "Quarter" : "Eighth", s_locks, s_steps, s_put_back);
+}
+
+/* WORLD MAP DASH (Dec 6, measured with LUNAR_RAMDIFF: world map -> town -> world map):
+ * PRG RAM $2E41E = the party's walking speed in pixels per frame: 1 on the world map, 2 in
+ * towns and dungeons; the game also copies it into Word RAM ($29F23/25/27/29) when a map
+ * loads. Those copies tell us we are on the world map (1) even while our own 2 is in
+ * $2E41E. Dec 6 test: $2E41E alone moved only the party - the camera stayed at 1 and the
+ * party walked off the screen - so the four Word RAM copies (camera/party) are set too. Holding B (Cross / keyboard X) on the world map sets $2E41E to 2 - town speed -
+ * but only on a frame where the party stands on an even pixel (x $2E6C7, y $2E6C9), so it
+ * still lands exactly on the map's grid. Letting go puts 1 back (any pixel is fine at 1).
+ * If the copies stop saying "world map" (a town loads) the game owns the value again. */
+void lunar_mods_set_dash(int on) { s_dash_on = on != 0; }
+static const unsigned dash_word[4] = { 0x29F23u, 0x29F25u, 0x29F27u, 0x29F29u };
+static void dash_set(uint8_t *prg, uint8_t *word, uint8_t v)
+{
+    prg[0x2E41E] = v;
+    for (int i = 0; i < 4; ++i) word[dash_word[i]] = v;
+}
+void lunar_mods_dash_frame(uint8_t *prg, unsigned prg_bytes, uint8_t *word, unsigned word_bytes, int held, int in_battle)
+{
+    if (!prg || !word || prg_bytes < 0x2E800u || word_bytes < 0x29F30u) return;
+    if (s_dashing) {
+        /* $2E41F drops to 0 while a map loads: the new map's speeds are the game's */
+        if (prg[0x2E41F] != 4) { s_dashing = 0; return; }
+        if (!held || !s_dash_on || in_battle) {
+            if (prg[0x2E41E] == 2) dash_set(prg, word, 1);
+            s_dashing = 0;
+            return;
+        }
+        ++s_dash_frames;
+        return;
+    }
+    int world = prg[0x2E41E] == 1 && word[0x29F23] == 1 && word[0x29F25] == 1 && prg[0x2E41F] == 4;
+    if (held && s_dash_on && world && !in_battle && !(prg[0x2E6C7] & 1) && !(prg[0x2E6C9] & 1)) {
+        dash_set(prg, word, 2); s_dashing = 1; ++s_dash_starts;
+        if (s_dash_starts <= 3) fprintf(stderr, "[LUNAR-MODS] world map dash: on (B held)\n");
+    }
 }

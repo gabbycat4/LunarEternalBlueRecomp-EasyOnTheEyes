@@ -99,6 +99,7 @@ typedef struct {
     int      lay_ok, lay_D, lay_Dy, lay_DA, lay_DAy, lay_w, lay_h, clip[4], aclip[4], nonempty[8];
     uint64_t serial;                           /* version of these layers */
     double   g[4];                             /* steady camera: x0, x slope, y0, y slope */
+    double   pg[4];                            /* the party's share of it (Dec 6 party follow) */
     uint32_t soft[GVDP_MAX_HEIGHT][GVDP_MAX_WIDTH];
     unsigned soft_w, soft_h; int soft_ok;
 } VVOut;
@@ -712,7 +713,7 @@ const uint32_t *lunar_video_soft_picture(unsigned width, unsigned height)
  * measured pattern: 1.64..1.85 px per frame instead of 2,2,..,0; lag <= ~2.5 px.
  * Everything in the world (planes + sprites) shifts by the same lag g(p), so nothing
  * separates. A cut or a frame without layers resets it. LUNAR_STEADY_CAMERA=0 = off. */
-typedef struct { double lag; int hist[32], nh, zeros, still, ramp; double ge0, gslope; } VVSteady;
+typedef struct { double lag; int hist[32], nh, zeros, still, ramp; double ge0, gslope, pg, pe0, pslope; } VVSteady;
 static VVSteady s_st[2];
 static int s_steady = -1;
 /* GENTLE START (Dec 5, user idea session; ON by default since the user tested it): the start-of-walk flash on busy floors comes
@@ -729,7 +730,8 @@ static int s_fast;                             /* battle fast-forward running (m
 void lunar_video_set_fast(int on) { s_fast = on != 0; }
 static int s_shown_hint = 1;
 void lunar_video_set_shown_hint(int shown) { s_shown_hint = shown != 0; }
-static void steady_reset(void) { memset(s_st, 0, sizeof s_st); memset(BO->g, 0, sizeof BO->g); }
+static void steady_reset(void) { memset(s_st, 0, sizeof s_st); memset(BO->g, 0, sizeof BO->g); memset(BO->pg, 0, sizeof BO->pg); }
+static int s_party_follow = -1;               /* LUNAR_PARTY_FOLLOW=0: the old screen-anchored party */
 void lunar_video_set_steady(int on) { s_steady = on != 0; }   /* read by the builder next frame */
 /* v2 (Dec 5, tuned on hr7.csv = the user's town walk): the pauses come every 8..50 frames,
  * irregularly. v1 (average speed, 1 frame in hand) dipped 2.00 -> 1.62 at each pause and
@@ -789,6 +791,22 @@ static void steady_axis(VVSteady *a, int d)
     if (lag < -12.0) { v += lag + 12.0; lag = -12.0; }
     a->lag = lag;
     a->ge0 = e_prev; a->gslope = (double)d - v;            /* extra shift at phase p: ge0 + gslope*p */
+    /* PARTY FOLLOW (Dec 6, user video "jumpy party when you bang into things"): the party
+     * was screen-anchored (no steady shift) because during the game's one-frame pauses the
+     * whole game stops, party included - following the gliding map then made 1-2 px hops.
+     * But the map trails the real camera by up to ~10 px (the buffer), so when a walk
+     * started, stopped (walking into a wall) or turned round, the map slid up to 10-20 px
+     * under a party that stood still on screen: the bounce. Now the party takes the map's
+     * shift on every frame EXCEPT the first still frame inside a walk (= a game pause: the
+     * party stays put as before), and any difference left over is closed gently (15% a
+     * frame, ~0.3 px per frame after a 2 px pause). At rest party and map agree exactly. */
+    {
+        int pause = d == 0 && a->zeros == 1 && any;
+        double pend = a->pg + (pause ? 0.0 : (double)d - v);
+        pend += 0.15 * (a->lag - pend);
+        if (!any && a->zeros >= 2) pend = a->lag;          /* standing: exactly with the map */
+        a->pe0 = a->pg; a->pslope = pend - a->pg; a->pg = pend;
+    }
 }
 
 /* Per frame: returns the extra CSV columns. */
@@ -836,10 +854,17 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
                 s_steady = !(e && *e == '0');
                 fprintf(stderr, "[LUNAR-VIDEO] steady camera %s\n", s_steady ? "on" : "off (LUNAR_STEADY_CAMERA=0)");
             }
+            if (s_party_follow < 0) {
+                const char *e = getenv("LUNAR_PARTY_FOLLOW");
+                s_party_follow = !(e && *e == '0');
+                fprintf(stderr, "[LUNAR-VIDEO] party follow %s\n", s_party_follow ? "on" : "off (LUNAR_PARTY_FOLLOW=0: screen-anchored party)");
+            }
             if (cut || !s_steady || DA != D || DAy != Dy) steady_reset();   /* one camera only */
             else {
                 steady_axis(&s_st[0], D); steady_axis(&s_st[1], Dy);
                 BO->g[0] = s_st[0].ge0; BO->g[1] = s_st[0].gslope; BO->g[2] = s_st[1].ge0; BO->g[3] = s_st[1].gslope;
+                if (s_party_follow) { BO->pg[0] = s_st[0].pe0; BO->pg[1] = s_st[0].pslope; BO->pg[2] = s_st[1].pe0; BO->pg[3] = s_st[1].pslope; }
+                else memset(BO->pg, 0, sizeof BO->pg);
             }
             ms = now_ms() - t0;
             d0 = check_zero(f);
@@ -1117,7 +1142,7 @@ static void put_layer(LunarLayer *L, unsigned slot, const uint32_t *px, int w, i
     else L->clip_x = L->clip_y = L->clip_w = L->clip_h = 0;
 }
 
-static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, double gy)
+static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, double gy, double px, double py)
 {
     if (!s_glide_ok) {                                   /* still layers */
         if (s_nonempty[pass ? 5 : 2])
@@ -1129,8 +1154,8 @@ static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, do
         const VVSLayer *L = &s_sg[g][pass];
         if (L->x1 <= L->x0) continue;
         put_layer(&out[k++], 4u + 2u * (unsigned)g + (unsigned)pass, &L->px[L->y0 * VV_W + L->x0],
-                  L->x1 - L->x0, L->y1 - L->y0, VV_W, L->x0 + s_gdx[g] * q + (s_ganch[g] ? 0.0 : gx),
-                  L->y0 + s_gdy[g] * q + (s_ganch[g] ? 0.0 : gy), NULL);   /* party: no steady shift */
+                  L->x1 - L->x0, L->y1 - L->y0, VV_W, L->x0 + s_gdx[g] * q + (s_ganch[g] ? px : gx),
+                  L->y0 + s_gdy[g] * q + (s_ganch[g] ? py : gy), NULL);   /* party: its own share (party follow) */
     }
     return k;
 }
@@ -1143,17 +1168,18 @@ int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int he
     double q = 1.0 - phase;
     /* Map: frame N's map drawn D*(1-p) px off = the camera gliding from N-1 (p=0) to N (p=1). */
     double gx = BO->g[0] + BO->g[1] * phase, gy = BO->g[2] + BO->g[3] * phase;  /* steady camera */
+    double px = BO->pg[0] + BO->pg[1] * phase, py = BO->pg[2] + BO->pg[3] * phase;  /* the party's share */
     double mx = -VM + s_lay_D * q + gx, my = -VM + s_lay_Dy * q + gy;
     double ax = -VM + s_lay_DA * q + gx, ay = -VM + s_lay_DAy * q + gy;   /* plane A (Lunar: = map) */
     int W = s_lay_w + 2 * VM, H = s_lay_h + 2 * VM, k = 0;
     put_layer(&out[k++], 0, s_B0, W, H, LW, mx, my, s_clip);
     if (s_nonempty[1]) put_layer(&out[k++], 1, s_A0, W, H, LW, ax, ay, s_aclip);
     if (s_nonempty[6]) put_layer(&out[k++], 20, s_W0, s_lay_w, s_lay_h, VV_W, 0, 0, NULL);
-    k = put_sprites(out, k, 0, q, gx, gy);
+    k = put_sprites(out, k, 0, q, gx, gy, px, py);
     put_layer(&out[k++], 2, s_B2, W, H, LW, mx, my, s_clip);
     if (s_nonempty[4]) put_layer(&out[k++], 3, s_A2, W, H, LW, ax, ay, s_aclip);
     if (s_nonempty[7]) put_layer(&out[k++], 21, s_W2, s_lay_w, s_lay_h, VV_W, 0, 0, NULL);
-    k = put_sprites(out, k, 1, q, gx, gy);
+    k = put_sprites(out, k, 1, q, gx, gy, px, py);
     return k;
 }
 

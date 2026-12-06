@@ -305,6 +305,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->gentle_start = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "frame_chart") == 0)
         settings->frame_chart = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "world_dash") == 0)
+        settings->world_dash = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "screen") == 0)
         settings->screen = clamp_value((int)value, 0, 2);
     else if (strcmp(line, "hr_v") == 0)
@@ -362,7 +364,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -388,7 +390,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.hr_v,
                               presentation->settings.gentle_start,
                               presentation->settings.fast_disc,
-                              presentation->settings.screen);
+                              presentation->settings.screen,
+                              presentation->settings.world_dash);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -606,6 +609,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.encounters", "Gameplay", "Random battles",
      "How often random battles happen in dungeons: Normal, Half, Quarter or Eighth as often. Works by slowing the game's own step counter, so every battle is still a normal battle. Takes effect from your next steps.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_encounter_names, 4, NULL},
+    {"lunar.world_dash", "Gameplay", "World map dash",
+     "Hold B (Cross on a PlayStation pad, X on the keyboard) on the world map to walk at town speed, twice as fast. Only on the world map; towns and dungeons are unchanged.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.battle_speed", "Gameplay", "Battle speed",
      "Battles run faster: 2x, 3x or 4x game speed (as fast as your computer allows), the sound sped up too (higher pitch). Only during battles; walking, towns and cutscenes stay normal.",
      RECOMP_RUNTIME_UI_CHOICE, 1, 4, 1, lunar_speed_names, 4, NULL},
@@ -653,6 +659,7 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
     if (!strcmp(item->key, "lunar.gentle_start")) return &p->settings.gentle_start;
     if (!strcmp(item->key, "lunar.fast_disc")) return &p->settings.fast_disc;
     if (!strcmp(item->key, "lunar.screen")) return &p->settings.screen;
+    if (!strcmp(item->key, "lunar.world_dash")) return &p->settings.world_dash;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -660,6 +667,7 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_video_set_options(p->settings.high_refresh, p->settings.dither_blend, p->settings.sprite_glide);
     lunar_mods_set_calm_dash(p->settings.calm_dash);
     lunar_mods_set_encounters(p->settings.encounters);
+    lunar_mods_set_dash(p->settings.world_dash);
     lunar_video_set_soften(p->settings.soften);
     lunar_video_set_steady(p->settings.steady_camera);
     lunar_video_set_gentle(p->settings.gentle_start);
@@ -796,6 +804,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     presentation->settings.state_slot = 1;
     presentation->settings.pixel_perfect = 0;
     presentation->settings.soften = 1;          /* Light */
+    presentation->settings.world_dash = 1;      /* Dec 6: user asked for it */
     if (!presentation->settings_path) {
         free(presentation->timing);
         free(presentation);

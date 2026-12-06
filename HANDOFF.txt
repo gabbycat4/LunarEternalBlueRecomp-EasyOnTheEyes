@@ -166,3 +166,31 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
  F1 > Gameplay > Random battles (settings key encounters=, LUNAR_ENCOUNTERS=0-3).
  Log: "[LUNAR-MODS] step counter found ..." and an exit line with steps / put back.
  Backups: work/lunar_mods.[ch].before-enc.
+## Dec 6 ~07:55 - WORLD MAP DASH (user request) - built, not tested
+ worldmap1.bin: PRG $2E41E = walking speed px/frame (world map 1, towns/forest 2), Word RAM
+ copies $29F23/25/27/29 set at map load. Positions x $2E6C7 / y $2E6C9 (+-1 per frame on the
+ world map). lunar_mods_dash_frame: hold B (Cross / key X) + copy says 1 + x,y even -> $2E41E=2;
+ release -> 1; copy no longer 1 (new map) -> hands off. F1 > Gameplay > World map dash (on,
+ key world_dash=). Unknown until tested: does the game move by $2E41E alone (followers?).
+ Backups work/*.before-dash.
+## Dec 6 ~08:10 - World map dash WORKS (user: "perfect" after adding the 4 Word RAM copies).
+ PARTY FOLLOW (user video: party bounces when walking into things / starting / turning):
+ cause = party screen-anchored while the steady-camera map trails by up to ~10 px. Now the
+ party takes the map's shift except on the first still frame inside a walk (game pause),
+ leftovers closed 15%/frame, exact at rest (steady_axis pe0/pslope, BO->pg). A/B:
+ LUNAR_PARTY_FOLLOW=0 = old behaviour. NOT TESTED. Backup work/lunar_video.c.before-partyfollow.
+## Dec 6 03:05 local - Party follow TESTED by the user: "runs perfect". World map dash works.
+## >>> START HERE IN A NEW CHAT <<<  (remaining checklist)
+ [ ] 4. PS3 pad test: USB, then Bluetooth, with the PS4 pad also connected (last pressed
+        plays; PS button opens F1; stick moves in the menu). Log lines "[gamepad] ...".
+ [ ] 5. Fast disc "Fast seek + read": play the forest once from work/bram/forest-before-*.brm
+        with LUNAR_FAST_DISC=2 (stricter whole-sector backpressure, untested). If it holds,
+        it can become the default again; if "Native execution stopped" -> keep Fast seek.
+ [ ] 6. Plasma: dry run at home (XG270 at 60 Hz, LUNAR_SCREEN=tv, check "[tv]" lines and
+        the exit "REPEATED PICTURES x of N"), build the AppImage
+        (bash tools/release/make_appimage.sh), Warpinator to the plasma PC, F1 > Video >
+        Screen = TV 60 Hz, restart, 3-5 min (world map, town, battle, cutscene), logs to
+        ~/Projects/PlasmaTVtest/. LUNAR_TV_CSV=file for per-frame data, LUNAR_TV_HANDOVER=0 to A/B.
+ [ ] 7. GitHub: README.md already written (add World map dash, Random battles, Party follow
+        if missing), create repo, push, release v0.1.0 with the AppImage + .sha256.
+ [ ] Keep play-testing; back up saves per area; report any "Native execution stopped" line.

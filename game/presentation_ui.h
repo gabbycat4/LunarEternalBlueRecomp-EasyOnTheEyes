@@ -35,6 +35,7 @@ typedef struct SegaCDPresentationSettings {
     int frame_chart;      /* Lunar Dec 5: P/S timing box in the corner (also F3) */
     int gentle_start;     /* Lunar Dec 5: camera eases in when a walk starts (start-of-walk flash) */
     int fast_disc;        /* Lunar Dec 5: 0 original drive, 1 fast seek, 2 fast seek + 4x data reads */
+    int world_dash;       /* Lunar Dec 6: hold B (Cross) on the world map = town walking speed */
     int screen;           /* Lunar Dec 6: 0 Monitor, 1 TV 60 Hz (whole-number size), 2 TV 60 Hz fill; next start */
     int hr_v;             /* settings version: < 1 = written before 240 Hz worked -> turn it on once */
 } SegaCDPresentationSettings;

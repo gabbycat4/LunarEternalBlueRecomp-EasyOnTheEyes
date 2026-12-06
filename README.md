@@ -22,10 +22,12 @@ included.
 | **Gentle start** | When you start walking the screen speeds up over a sixth of a second instead of jumping to full speed, so your eyes can lock on before busy floors start to slide. |
 | **Soften busy floors** | Off, Light (default), Medium or Strong. Tiny high-contrast dots on floors (cobblestones, caves, sand) are softened a little, the way a CRT blended them. Floors and backgrounds only: characters and text stay sharp. |
 | **Smooth fine patterns** | Fine checker patterns are shown as their average colour so they don't flash while scrolling. |
-| **Smooth character motion** | People and objects glide with the map between pictures; your party stays perfectly still on screen. |
+| **Smooth character motion** | People and objects glide with the map between pictures, and your party moves together with the ground when you start, stop or turn. |
 | **Pixel-perfect size** | Every game pixel gets the same whole number of screen pixels (black borders where the screen isn't a multiple). |
 | **Screen: Monitor / TV** | TV 60 Hz for a 60 Hz TV such as a plasma: exactly one picture per refresh, the TV paces the game, sharp whole-number size (or "fill" to fill the screen). |
 | **Fast disc loading** | Fast seek, or fast seek + 4x reads on loading screens (going into battle, doors, menus). While you walk the drive stays at its original speed, so scrolling stays smooth. |
+| **Random battles** | Normal, Half, Quarter or Eighth as often in dungeons. It slows the game's own step counter, so every battle is still a normal battle. |
+| **World map dash** | Hold B (Cross on a PlayStation pad, X on the keyboard) on the world map to walk at town speed. Towns and dungeons are unchanged. |
 | **Battle speed** | Normal, 2x, 3x or 4x: battles run faster (with sped-up sound); walking, towns and cutscenes stay normal. |
 | **Save states** | 9 slots: Save State / Load State any time. Loading a state never changes your in-game saves. |
 | **Controllers** | Every controller is opened; the one you press a button on plays. PlayStation 3 pads (USB or Bluetooth) work, the PS button opens the menu. |

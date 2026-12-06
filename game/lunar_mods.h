@@ -7,6 +7,9 @@ void lunar_mods_set_calm_dash(int on);       /* unused in Lunar */
 void lunar_mods_set_encounters(int level);   /* random battles: 0 Normal, 1 Half, 2 Quarter, 3 Eighth */
 /* between frames, while no CPU runs: word = Sub Word RAM bytes (machine.devices.word) */
 void lunar_mods_frame(uint8_t *word, unsigned word_bytes, int in_battle);
+/* world map dash: prg = Sub PRG RAM bytes, held = B button (pad Cross / keyboard X) */
+void lunar_mods_dash_frame(uint8_t *prg, unsigned prg_bytes, uint8_t *word, unsigned word_bytes, int held, int in_battle);
+void lunar_mods_set_dash(int on);
 void lunar_mods_reset(void);                 /* after a save-state load */
 void lunar_mods_report(void);                /* one summary line at exit */
 #endif
