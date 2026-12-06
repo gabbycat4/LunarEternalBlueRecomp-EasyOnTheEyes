@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable Linux launcher for a Sega CD native recomp (Vay; reusable for other games).
+"""Portable Linux launcher for a Sega CD native recomp (Lunar: Eternal Blue; reusable for other games).
 
 First run: asks for the Sega CD BIOS and the game disc (.cue of a cue/bin rip) with the desktop's
 file picker (Zenity or KDialog), checks the BIOS, converts the disc once to the runner's SGCD
@@ -23,19 +23,19 @@ import tempfile
 
 # ------------------------------------------------------------------ GAME (edit per game)
 GAME = {
-    "title": "Vay",
-    "version": "0.2.0",
+    "title": "Lunar: Eternal Blue",
+    "version": "0.1.0",
     "binary": "LunarRecomp",                    # native runner next to this file
     "settings": "lunar-settings.ini",
     "backup": "lunar.brm",
-    "log": "Vay.log",
+    "log": "Lunar.log",
     # Accepted BIOS dumps (SHA-256 -> name). The native code is built for exactly these.
     "bios": {
         "807384678ef259494d943eddb6954dfc7069693d0dde0c424e2028488d88e81a":
             "Sega CD (USA) Model 1 BIOS v1.10",
     },
     "bios_hint": "Sega CD (USA) Model 1 BIOS v1.10 (CRC32 C6D10268)",
-    "disc_hint": "Vay (USA), the .cue file of a cue/bin rip (Redump-style, 22 tracks)",
+    "disc_hint": "Lunar: Eternal Blue (USA), the .cue file of a cue/bin rip",
     "default_settings": "fullscreen=0\nwindow_scale=3\nlinear_filter=0\naudio_enabled=1\nvolume=100\nview_mode=0\n",
 }
 # ------------------------------------------------------------------------------------------

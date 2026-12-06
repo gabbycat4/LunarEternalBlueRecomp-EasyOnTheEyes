@@ -1,9 +1,12 @@
-/* Vay gameplay mods (Easy on the Eyes). Applied between frames, never inside one. */
+/* Lunar gameplay mods (Easy on the Eyes). Applied between frames, never inside one. */
 #ifndef LUNAR_MODS_H
 #define LUNAR_MODS_H
-void lunar_mods_init(void);     /* reads the switches (environment for now; Mods page later) */
-void lunar_mods_set_calm_dash(int on);   /* menu switch (main thread) */
-void lunar_mods_set_encounters(int level);   /* 0 Normal, 1 Half, 2 Quarter, 3 Eighth */
-void lunar_mods_frame(void);    /* call between frames, while no CPU runs */
-void lunar_mods_report(void);   /* one summary line at exit */
+#include <stdint.h>
+void lunar_mods_init(void);
+void lunar_mods_set_calm_dash(int on);       /* unused in Lunar */
+void lunar_mods_set_encounters(int level);   /* random battles: 0 Normal, 1 Half, 2 Quarter, 3 Eighth */
+/* between frames, while no CPU runs: word = Sub Word RAM bytes (machine.devices.word) */
+void lunar_mods_frame(uint8_t *word, unsigned word_bytes, int in_battle);
+void lunar_mods_reset(void);                 /* after a save-state load */
+void lunar_mods_report(void);                /* one summary line at exit */
 #endif

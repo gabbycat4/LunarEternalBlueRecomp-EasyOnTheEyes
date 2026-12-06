@@ -1,23 +1,35 @@
 diff --git a/runner/cd/cdc.c b/runner/cd/cdc.c
-index 20cc750..f8be99d 100644
+index 20cc750..26ff6ab 100644
 --- a/runner/cd/cdc.c
 +++ b/runner/cd/cdc.c
-@@ -8,6 +8,7 @@ void segacd_cdc_reset(SegaCDCdc*c)
+@@ -8,6 +8,8 @@ void segacd_cdc_reset(SegaCDCdc*c)
      c->fifo_head=c->fifo_count=c->transfer_active=c->transfer_end=0;c->remaining=0;
      c->decoder_irq_clocks=0;
  }
 +uint64_t segacd_cdc_transfers_done;
++static uint32_t g_xfer_len;              /* LunarRecomp fast disc: length of the running transfer */
  void segacd_cdc_init(SegaCDCdc*c){memset(c,0,sizeof *c);segacd_cdc_reset(c);}
  void segacd_cdc_address(SegaCDCdc*c,uint8_t v){c->ar=v&15u;}
  unsigned segacd_cdc_irq(const SegaCDCdc*c){return ((unsigned)~c->ifstat&c->ifctrl&0xE0u)!=0;}
-@@ -33,6 +34,7 @@ int segacd_cdc_host_read(SegaCDCdc*c,uint8_t*v)
+@@ -33,6 +35,10 @@ int segacd_cdc_host_read(SegaCDCdc*c,uint8_t*v)
      --c->remaining;c->dbc=(c->dbc-1u)&4095u;
      if(!c->remaining) {
          c->transfer_active=0;c->transfer_end=1;c->ifstat|=DTBSY;c->ifstat&=(uint8_t)~DTEI;
-+        ++segacd_cdc_transfers_done;   /* LunarRecomp fast disc backpressure */
++        /* LunarRecomp fast disc backpressure: only a WHOLE sector collected counts (Dec 6: an
++         * address error in the forest with 4x reads; header peeks must not release the next
++         * sector before the previous one's data was taken). */
++        if(g_xfer_len>=2048u)++segacd_cdc_transfers_done;
      } else refill(c);
      if(!c->fifo_count)c->ifstat|=DTEN;
      return 1;
+@@ -75,6 +81,7 @@ void segacd_cdc_write(SegaCDCdc*c,uint8_t v)
+     case 6:
+         if((c->ifctrl&DOUTEN) && !c->transfer_active) {
+             c->remaining=(uint16_t)(c->dbc+1u);c->fifo_head=c->fifo_count=0;c->transfer_active=1;c->transfer_end=0;
++            g_xfer_len=c->remaining;
+             c->ifstat&=(uint8_t)~DTBSY;refill(c);
+         }
+         break;
 diff --git a/runner/cd/cdc.h b/runner/cd/cdc.h
 index 90d886e..444a080 100644
 --- a/runner/cd/cdc.h

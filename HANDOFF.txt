@@ -125,3 +125,44 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   signature VSRAM A-B=-16 + plane A at 0,0, 30-frame start). User now play-testing (task 5).
   NEXT when back: task 3 reduced battles (LunarUnworked diff, romhacking.net), then 4 PS3 pad.
   PLAY: ./build/native/runtime/LunarRecomp --bios "Sega CD (U) - Model 1 v1.10 (1992).bin" --disc work/lunar.sgcd
+
+## Dec 6 ~07:15 - "maximize the time" session (Claude worked while the user played)
+ 3. REDUCED BATTLES: research. Sega CD EB DOES have random battles in dungeons. Sub PRG RAM
+    $2E000-$2FFFF log (subram1.bin, 6 battles) had no step counter; $2E79A/$2E830 = a 6-frame
+    tile-animation timer (field code $87618), not encounters. NEW: LUNAR_RAMDIFF=file logs every
+    small change in all of Sub PRG RAM + Word RAM per frame (standalone.c ramdiff_frame);
+    analysis: python3 ~/scratch/rd/rdscan.py file [window] [count]  (VM scratch; script copy
+    in work/rdscan.py). Recording work/measure/ramdiff1.bin = forest, several battles.
+ 4. PS3 / CONTROLLERS - CODE DONE, user build already showed it working with the PS4 pad:
+    game/lunar_pad.c (from WotES gamepad.c): all pads opened, "last pressed plays", PS3
+    fallback mapping (kernel / old kernel / PC-mode clone layouts), gamecontrollerdb.txt next
+    to the program or in the current folder, joystick log "[gamepad] ...", LUNAR_PS3_HIDAPI=1.
+    Menu: PS/Guide toggles F1 menu; left stick moves in the menu. TEST: PS3 pad USB + BT
+    with the PS4 pad plugged in too.
+ 6. TV MODE - CODE DONE, NOT TESTED: F1 > Video > Screen = Monitor / TV 60 Hz / TV 60 Hz, fill
+    (settings key screen=, next start; LUNAR_SCREEN=monitor|tv|tvfill wins). Startup line
+    "[tv] Screen: ..." - grep it FIRST. On a 58.5-61.5 Hz display: VSync, one picture per
+    frame (map layers at phase 1.0 so soften/steady/gentle stay; battles/menus the plain
+    picture), vlock guard, floor 90%, LATE HAND-OVER (segacd_presentation_tv_handover,
+    called before each frame: wait until flip + period - budget, budget = slowest work of
+    the last 2 s (worker job or render) + 3 ms, +2 ms per held picture decaying 0.02/frame;
+    LUNAR_TV_HANDOVER=0 = off), whole-number size forced (TV) / off (fill) for the session,
+    mouse pointer hidden while playing. Exit line "[tv] report: ... REPEATED PICTURES x of N".
+    Per-frame CSV: LUNAR_TV_CSV=file. Test at home first: set the XG270 to 60 Hz, LUNAR_SCREEN=tv.
+ 7. GITHUB PREP: README.md written (Lunar), LICENSE / launcher.py (title, version 0.1.0,
+    Lunar.log) / make_appimage.sh (LunarEternalBlue-EasyOnTheEyes-<v>.AppImage, doc/lunar) /
+    lunar.desktop renamed from Vay. Leftover "Vay" strings in standalone.c fixed.
+ Backups: work/*.before-tv, work/*.before-github, work/CMakeLists.txt.before-pad.
+## Dec 6 ~07:35 - #3 REDUCED BATTLES: FOUND + BUILT (not tested yet)
+ ramdiff1.bin (forest, 4 battles, user stepping in place): the leader's field object has a
+ step counter at offset $2F: -1 about every 4 frames while walking, 0x63-0x65 at start, battle
+ at 0, set again after. Objects = 0xD0-byte slots in Word RAM; seen at array index $2C52F and
+ $2C79F (= slot 0 and slot 3 from $2C500): the leader's slot changes between maps. No code
+ references it by absolute address (field code works through object pointers).
+ lunar_mods.c: finds the slot while you walk (byte $2F of slots $2C500 + n*$D0, n=-8..15,
+ goes -1 six times in a row 2-8 frames apart, outside battles), then puts back 1 of 2 / 3 of
+ 4 / 7 of 8 steps (Half / Quarter / Eighth); never the step to 0; nothing in battles; reset
+ after a save-state load. Offline sim on ramdiff1.bin: locks only on the two real counters.
+ F1 > Gameplay > Random battles (settings key encounters=, LUNAR_ENCOUNTERS=0-3).
+ Log: "[LUNAR-MODS] step counter found ..." and an exit line with steps / put back.
+ Backups: work/lunar_mods.[ch].before-enc.

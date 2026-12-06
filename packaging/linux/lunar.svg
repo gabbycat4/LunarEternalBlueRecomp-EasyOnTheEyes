@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Original icon for the Vay recomp (not the game's artwork): night sky, planet, sword. -->
+  <!-- Original icon for the Lunar: Eternal Blue recomp (not the game's artwork): night sky, planet, sword. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#0b1440"/><stop offset="1" stop-color="#28307a"/>

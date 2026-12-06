@@ -21,6 +21,7 @@
 #include "lunar_limits.h"
 #include "audio.h"
 #include "engine_worker.h"
+#include "lunar_pad.h"
 #include "host_wait.h"
 #include "video/genesis_hd_gpu.h"
 #include "persist_writer.h"
@@ -49,6 +50,54 @@ static uint64_t still_hash; static unsigned still_frames;
  * 661-701 s), never anything else. 30 frames in a row start a battle (no transition frame
  * can trigger fast-forward); one frame without it ends the battle at once. */
 static unsigned battle_run;
+/* LUNAR_SUBRAMLOG=file (Dec 6, reduced-battles study): per frame "LSR1" record = frame (u32),
+ * battle signature run (u32), plane A h/v scroll (u16 x2), then Sub PRG RAM $2E000-$2FFFF
+ * (8 KB: the game's variables - EXP $2E7FE, money $2EFFC live there). */
+static FILE *subram_log;
+/* LUNAR_RAMDIFF=file (Dec 6): every frame, the bytes that changed in Sub PRG RAM (512 KB) and
+ * Word RAM (256 KB), only in 64-byte blocks with <= 8 changed bytes (variables; bulk graphics,
+ * sound and code loads are skipped). Record: "LRD1" u32 frame u32 battle_run u16 h u16 v
+ * u32 count, then count x (u32 address | u8 value); address: PRG = 0x000000+, Word = 0x800000+. */
+static FILE *ramdiff_log;
+static uint8_t *rd_prev_prg, *rd_prev_word;
+static void ramdiff_frame(const SegaCDMachine *m)
+{
+    if (!ramdiff_log) return;
+    static uint32_t buf[2][65536]; static uint8_t vals[65536];
+    const uint8_t *cur[2] = { m->devices.prg, m->devices.word };
+    uint8_t *prev[2] = { rd_prev_prg, rd_prev_word };
+    size_t len[2] = { sizeof m->devices.prg, sizeof m->devices.word };
+    uint32_t n = 0;
+    for (int r = 0; r < 2; ++r)
+        for (size_t b = 0; b < len[r]; b += 64) {
+            if (!memcmp(cur[r] + b, prev[r] + b, 64)) continue;
+            int c = 0;
+            for (int k = 0; k < 64; ++k) c += cur[r][b + k] != prev[r][b + k];
+            if (c <= 8)
+                for (int k = 0; k < 64 && n < 65536; ++k)
+                    if (cur[r][b + k] != prev[r][b + k]) { buf[0][n] = (uint32_t)(b + k) | (r ? 0x800000u : 0); vals[n++] = cur[r][b + k]; }
+            memcpy(prev[r] + b, cur[r] + b, 64);
+        }
+    const GVDP *v = &m->vdp;
+    unsigned hs = ((unsigned)v->reg[13] & 0x3Fu) << 10;
+    uint32_t hdr[3] = { (uint32_t)m->frames, battle_run, 0 };
+    uint16_t sc[2] = { (uint16_t)((((unsigned)v->vram[hs & 0xFFFFu] << 8) | v->vram[(hs + 1) & 0xFFFFu]) & 0x3FFu),
+                       (uint16_t)(v->vsram[0] & 0x3FFu) };
+    hdr[2] = n;
+    fwrite("LRD1", 1, 4, ramdiff_log); fwrite(hdr, 4, 2, ramdiff_log); fwrite(sc, 2, 2, ramdiff_log); fwrite(&hdr[2], 4, 1, ramdiff_log);
+    for (uint32_t i = 0; i < n; ++i) { fwrite(&buf[0][i], 4, 1, ramdiff_log); fwrite(&vals[i], 1, 1, ramdiff_log); }
+}
+static void subram_log_frame(const SegaCDMachine *m)
+{
+    if (!subram_log) return;
+    const GVDP *v = &m->vdp;
+    unsigned hs = ((unsigned)v->reg[13] & 0x3Fu) << 10;
+    uint32_t hdr[2] = { (uint32_t)m->frames, battle_run };
+    uint16_t sc[2] = { (uint16_t)((((unsigned)v->vram[hs & 0xFFFFu] << 8) | v->vram[(hs + 1) & 0xFFFFu]) & 0x3FFu),
+                       (uint16_t)(v->vsram[0] & 0x3FFu) };
+    fwrite("LSR1", 1, 4, subram_log); fwrite(hdr, 4, 2, subram_log); fwrite(sc, 2, 2, subram_log);
+    fwrite(&m->devices.prg[0x2E000], 1, 0x2000, subram_log);
+}
 static int lunar_battle_frame(const SegaCDMachine *m)
 {
     const GVDP *v = &m->vdp;
@@ -89,12 +138,15 @@ static void cd_log_frame(const SegaCDMachine *m)
 }
 /* The worker also builds the frame's 240 Hz layers (lunar_video.c, hidden bank) so the main
  * thread only hands out pictures; the presenter keeps showing the previous bank meanwhile. */
+static double tv_job_ms;                       /* last game frame's work on the worker (TV late hand-over) */
 static void lunar_frame_job(void *machine) {
+    uint64_t tv0 = SDL_GetPerformanceCounter();
     uint64_t t0 = lunar_timing_log ? tl_now() : 0;
     lunar_job_result = segacd_machine_run_frame((SegaCDMachine *)machine);
     if (lunar_timing_log) tl_game_us = tl_now() - t0;
     if (lunar_job_result == M68K_STEP_OK) lunar_video_frame((SegaCDMachine *)machine);
     if (lunar_timing_log) tl_job_us = tl_now() - t0;
+    tv_job_ms = (double)(SDL_GetPerformanceCounter() - tv0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 }
 
 extern const SegaCDNativeProgram *segacd_standalone_program(void);
@@ -275,7 +327,7 @@ int main(int argc,char **argv)
         else {fprintf(stderr,"Unknown/incomplete option: %s\n",argv[i]);return 2;}
     }
     if(!bios_path||!disc_path||(headless&&!frame_limit)||(start_paused&&!debug_requested)) {
-        fprintf(stderr,"Vay --bios <owned BIOS> --disc <verified SGCD> [--disc-image-sha256 <expected complete image>] [--backup file] [--settings file] [--headless --frames N --mute] [--pad frame:duration:mask] [--dump directory] [--wav file] [--debug-port N [--start-paused]]\n");return 2;
+        fprintf(stderr,"LunarRecomp --bios <owned BIOS> --disc <verified SGCD> [--disc-image-sha256 <expected complete image>] [--backup file] [--settings file] [--headless --frames N --mute] [--pad frame:duration:mask] [--dump directory] [--wav file] [--debug-port N [--start-paused]]\n");return 2;
     }
     if(disc_identity&&!parse_sha256(disc_identity,expected_disc)) {
         fprintf(stderr,"Expected disc image SHA-256 must be exactly 64 hex digits\n");return 2;
@@ -285,6 +337,7 @@ int main(int argc,char **argv)
         return 2;
     }
     if(headless){SDL_setenv("SDL_AUDIODRIVER","dummy",1);mute=1;}
+    if(!headless)lunar_pad_pre_init();
     if(SDL_Init(SDL_INIT_AUDIO|SDL_INIT_TIMER|(headless?0:SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER))){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 2;}
     char default_backup[4096],default_settings[4096];
     if(!backup_path) {
@@ -310,7 +363,7 @@ int main(int argc,char **argv)
     if(!segacd_standalone_accept_bios(bios,sizeof bios)){fprintf(stderr,"This build requires the qualified US Model 1 v1.10 BIOS (CRC32 C6D10268).\n");SDL_Quit();return 2;}
     SegaCDImage*image=segacd_image_open_expected(disc_path,disc_identity?expected_disc:NULL,error,sizeof error);
     if(!image){fprintf(stderr,"Disc: %s\n",error);SDL_Quit();return 2;}
-    if(!segacd_standalone_accept_disc(segacd_image_sha256(image))){fprintf(stderr,"This build requires the qualified Vay (USA) disc image.\n");segacd_image_close(image);SDL_Quit();return 2;}
+    if(!segacd_standalone_accept_disc(segacd_image_sha256(image))){fprintf(stderr,"This build requires the qualified Lunar: Eternal Blue (USA) disc image.\n");segacd_image_close(image);SDL_Quit();return 2;}
     if(!segacd_machine_init(&machine,bios,sizeof bios,segacd_standalone_program())){fprintf(stderr,"Native program initialization failed\n");segacd_image_close(image);SDL_Quit();return 2;}
     SegaCDBackupResult loaded=segacd_backup_load(backup_path,machine.devices.backup);
     if(loaded==SEGACD_BACKUP_ERROR){fprintf(stderr,"Backup RAM cannot be read as exactly %u bytes; existing file retained\n",SEGACD_BACKUP_BYTES);segacd_machine_close(&machine);segacd_image_close(image);SDL_Quit();return 2;}
@@ -358,7 +411,7 @@ int main(int argc,char **argv)
         if(window&&!renderer)renderer=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);
         if(renderer)presentation=segacd_presentation_create(window,renderer,settings_path,mute);
         if(!presentation){fprintf(stderr,"Window/settings: %s\n",SDL_GetError());if(renderer)SDL_DestroyRenderer(renderer);if(window)SDL_DestroyWindow(window);segacd_debug_stop(debug);audio_wav_stop();segacd_native_audio_destroy(audio);segacd_machine_close(&machine);segacd_image_close(image);SDL_Quit();return 2;}
-        for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)){pad=SDL_GameControllerOpen(i);break;}
+        lunar_pad_init();       /* every controller; the last one pressed plays (Dec 6) */
     }
     /* Vay: no widescreen presentation; the original 320/256-pixel picture is shown. */
     GenesisPersistWriter *backup_writer=genesis_persist_create(backup_path,persisted,
@@ -371,7 +424,7 @@ int main(int argc,char **argv)
     (void)segacd_machine_immutable_bios(&machine,SEGACD_IMMUTABLE_CODE);
     int quit=0,paused=0,exit_code=0;
     if(motion_path&&!lunar_motion_open(motion_path,motion_ram)){fprintf(stderr,"Cannot open motion log %s\n",motion_path);exit_code=2;quit=1;}
-    if(!lunar_video_install(&machine,!headless)   /* the menu switch decides whether layers are built */){fprintf(stderr,"Cannot start the Vay video self-check (LUNAR_VIDEO_CHECK)\n");exit_code=2;quit=1;}
+    if(!lunar_video_install(&machine,!headless)   /* the menu switch decides whether layers are built */){fprintf(stderr,"Cannot start the Lunar video self-check (LUNAR_VIDEO_CHECK)\n");exit_code=2;quit=1;}
     /* Threaded presentation: windowed, no QA debugger, no HD internal scale. LUNAR_GAME_THREAD=0 = off. */
     const char *thread_env=getenv("LUNAR_GAME_THREAD");
     GenesisWorker *game_worker=(!headless&&!debug&&!segacd_presentation_hd_requested(presentation)&&
@@ -390,6 +443,13 @@ int main(int argc,char **argv)
     }
     lunar_mods_init();
     {   const char *cl=getenv("LUNAR_CD_LOG");
+        const char *rdl=getenv("LUNAR_RAMDIFF");
+        if(rdl&&*rdl&&(ramdiff_log=fopen(rdl,"wb"))){
+            rd_prev_prg=malloc(sizeof machine.devices.prg);rd_prev_word=malloc(sizeof machine.devices.word);
+            memcpy(rd_prev_prg,machine.devices.prg,sizeof machine.devices.prg);memcpy(rd_prev_word,machine.devices.word,sizeof machine.devices.word);
+            fprintf(stderr,"[LUNAR] RAM diff log -> %s\n",rdl);}
+        const char *srl=getenv("LUNAR_SUBRAMLOG");
+        if(srl&&*srl){subram_log=fopen(srl,"wb");if(subram_log)fprintf(stderr,"[LUNAR] Sub RAM log -> %s\n",srl);}
         const char *tlp=getenv("LUNAR_TIMING_LOG");
         if(tlp&&*tlp){lunar_timing_log=fopen(tlp,"w");if(lunar_timing_log)fprintf(stderr,"[LUNAR-PRESENT] timing log -> %s\n",tlp);}
         if(cl&&*cl){cd_log=fopen(cl,"w");if(cd_log){fprintf(cd_log,"frame,status,lba,seeking,data_sectors,cdda_sectors,pic_changed,width\n");
@@ -410,8 +470,7 @@ int main(int argc,char **argv)
         SDL_Event event;
         while(SDL_PollEvent(&event)) {
             if(event.type==SDL_QUIT)quit=1;
-            else if(event.type==SDL_CONTROLLERDEVICEADDED&&!pad)pad=SDL_GameControllerOpen(event.cdevice.which);
-            else if(event.type==SDL_CONTROLLERDEVICEREMOVED&&pad&&SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))==event.cdevice.which){SDL_GameControllerClose(pad);pad=NULL;}
+            if(!headless)lunar_pad_event(&event);
             if(segacd_presentation_handle_event(presentation,&event))continue;
             if(event.type==SDL_KEYDOWN&&!event.key.repeat&&event.key.keysym.scancode==SDL_SCANCODE_P){if(debug)segacd_debug_pause(debug,!segacd_debug_is_paused(debug));else paused=!paused;}
         }
@@ -445,12 +504,13 @@ int main(int argc,char **argv)
             unsigned desired_width=headless ? (view_width ? (unsigned)view_width : 320u) :
                 segacd_presentation_view_width(presentation);
             if(widescreen&&!segacd_widescreen_prepare(widescreen,desired_width)) {
-                fprintf(stderr,"Cannot configure Vay widescreen presentation\n");exit_code=2;break;
+                fprintf(stderr,"Cannot configure Lunar widescreen presentation\n");exit_code=2;break;
             }
             int block_input=headless||scripted_input_only||segacd_presentation_blocks_game_input(presentation);
-            segacd_machine_pad(&machine,0,scripted_pad(machine.frames)|segacd_debug_pad(debug,0)|(block_input?0:keyboard_pad()|controller_pad(pad)));
+            segacd_machine_pad(&machine,0,scripted_pad(machine.frames)|segacd_debug_pad(debug,0)|(block_input?0:keyboard_pad()|controller_pad(pad=lunar_pad_active())));
             segacd_machine_pad(&machine,1,segacd_debug_pad(debug,1));
             M68kStepResult result;
+            if(!headless)segacd_presentation_tv_handover(presentation,game_worker?tv_job_ms:0.0);
             if(game_worker) {
                 /* Frame N runs on the worker; meanwhile the pictures of frame N-1 are shown. */
                 uint64_t tl_start = lunar_timing_log ? tl_now() : 0;
@@ -485,10 +545,12 @@ int main(int argc,char **argv)
             lunar_motion_frame(&machine);
             fast_read_frame(&machine);      /* between frames: the worker is joined */
             cd_log_frame(&machine);
+            subram_log_frame(&machine);
+            ramdiff_frame(&machine);
             lunar_ramlog_frame(&machine);
             if(!game_worker)lunar_video_frame(&machine);
             lunar_video_publish();          /* worker joined: its layers become the shown ones */
-            lunar_mods_frame();          /* between frames: the worker is joined */
+            lunar_mods_frame(machine.devices.word,(unsigned)sizeof machine.devices.word,battle_run>0);   /* between frames: the worker is joined */
             uint64_t tl_a0 = lunar_timing_log ? tl_now() : 0;
             SegaCDNativeAudioResult ar=segacd_native_audio_finish_frame(audio,machine.frames*896040u,(uint32_t)machine.frames,!headless);
             if(lunar_timing_log)fprintf(lunar_timing_log,"A %llu %llu\n",(unsigned long long)machine.frames,(unsigned long long)(tl_now()-tl_a0));
@@ -620,6 +682,8 @@ int main(int argc,char **argv)
     if(!lunar_motion_close())fprintf(stderr,"Motion log write failed\n");
     lunar_video_close();
     if(cd_log)fclose(cd_log);
+    if(subram_log)fclose(subram_log);
+    if(ramdiff_log)fclose(ramdiff_log);
     if(lunar_timing_log){fclose(lunar_timing_log);lunar_timing_log=NULL;}
     lunar_ramlog_close();
     lunar_mods_report();
@@ -634,14 +698,14 @@ int main(int argc,char **argv)
         (unsigned long long)stats.event_overflows,(unsigned long long)stats.backwards_writes,
         (unsigned long long)stats.rendered_fm_frames,(unsigned long long)stats.rendered_psg_frames);
     if(window&&exit_code)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Lunar: Eternal Blue","The game stopped. See the execution log for details.",window);
-    if(pad)SDL_GameControllerClose(pad);
+    (void)pad;lunar_pad_close_all();
     if(widescreen) {
         uint64_t expanded=0,original=0,rejected=0;
         segacd_widescreen_stats(widescreen,&expanded,&original,&rejected);
-        printf("Vay widescreen expanded=%llu original=%llu rejectedScenes=%llu\n",
+        printf("Lunar widescreen expanded=%llu original=%llu rejectedScenes=%llu\n",
             (unsigned long long)expanded,(unsigned long long)original,(unsigned long long)rejected);
         if(!segacd_widescreen_destroy(widescreen)) {
-            fprintf(stderr,"Cannot detach Vay presentation at shutdown\n");exit_code=2;
+            fprintf(stderr,"Cannot detach Lunar presentation at shutdown\n");exit_code=2;
         } else widescreen=NULL;
     }
     segacd_presentation_destroy(presentation);

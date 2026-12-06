@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds "Vay: Easy on the Eyes" as an AppImage on this PC.
+# Builds "Lunar: Eternal Blue - Easy on the Eyes" as an AppImage on this PC.
 #
 #   bash tools/release/make_appimage.sh
 #
-# Writes Vay-EasyOnTheEyes-<version>-x86_64.AppImage in the repository folder.
+# Writes LunarEternalBlue-EasyOnTheEyes-<version>-x86_64.AppImage in the repository folder.
 # Needs: the native build (python3 tools/lunar_generate.py build), curl, strip.
 #
 # Release rules (SonicCDRecomp/segacdrecomp RELEASING.md): only the native game goes in.
@@ -20,7 +20,7 @@ VERSION=$(python3 -c "import re;print(re.search(r'\"version\": \"([^\"]+)\"',ope
 ENGINE=external/segacdrecomp
 GENESIS=$ENGINE/external/segagenesisrecomp
 EXE=build/native/runtime/LunarRecomp
-OUT="Vay-EasyOnTheEyes-$VERSION-x86_64.AppImage"
+OUT="LunarEternalBlue-EasyOnTheEyes-$VERSION-x86_64.AppImage"
 APP=build/release/AppDir
 BIOS="Sega CD (U) - Model 1 v1.10 (1992).bin"
 
@@ -30,17 +30,17 @@ git diff --quiet -- game launcher packaging tools CMakeLists.txt ||
     echo "Note: uncommitted changes in game/launcher/packaging/tools - the package records the dirty revision."
 
 rm -rf "$APP"
-mkdir -p "$APP/usr/bin/tools/segacd" "$APP/usr/bin/seed" "$APP/usr/share/doc/vay/licenses"
+mkdir -p "$APP/usr/bin/tools/segacd" "$APP/usr/bin/seed" "$APP/usr/share/doc/lunar/licenses"
 cp "$EXE" "$APP/usr/bin/LunarRecomp"
 strip --strip-unneeded "$APP/usr/bin/LunarRecomp"
 cp launcher/launcher.py "$APP/usr/bin/launcher.py"
 cp "$ENGINE/tools/segacd/disc_image.py" "$APP/usr/bin/tools/segacd/disc_image.py"
 python3 tools/segacd_blank_bram.py "$APP/usr/bin/seed/blank.brm"
 cp launcher/AppRun "$APP/AppRun"
-cp packaging/linux/vay.desktop packaging/linux/vay.svg "$APP/"
-ln -s vay.svg "$APP/.DirIcon"
-cp README.md LICENSE "$APP/usr/share/doc/vay/"
-L="$APP/usr/share/doc/vay/licenses"
+cp packaging/linux/lunar.desktop packaging/linux/lunar.svg "$APP/"
+ln -s lunar.svg "$APP/.DirIcon"
+cp README.md LICENSE "$APP/usr/share/doc/lunar/"
+L="$APP/usr/share/doc/lunar/licenses"
 cp "$ENGINE/LICENSE.md"                    "$L/segacdrecomp-LICENSE.md"
 cp "$ENGINE/LICENSE-recompiler"            "$L/segacdrecomp-LICENSE-recompiler.txt"
 cp "$ENGINE/runner/cd/ARES-LICENSE.txt"    "$L/ares-LICENSE.txt"
@@ -50,11 +50,11 @@ cp "$GENESIS/THIRD-PARTY-LICENSES.md"      "$L/segagenesisrecomp-THIRD-PARTY-LIC
 cp build/native/_deps/segacd_recomp_ui_source-src/LICENSE "$L/recomp-ui-LICENSE.txt"
 cp build/native/_deps/recomp_image_chdr-src/LICENSE.txt   "$L/libchdr-LICENSE.txt"
 {
-    echo "Vay: Easy on the Eyes $VERSION"
+    echo "Lunar: Eternal Blue - Easy on the Eyes $VERSION"
     echo "source: $(git rev-parse HEAD)$(git diff --quiet || echo ' (dirty)')"
     echo "engine: $(git -C "$ENGINE" rev-parse HEAD)"
     echo "built:  $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -sm)"
-} > "$APP/usr/share/doc/vay/BUILD-INFO.txt"
+} > "$APP/usr/share/doc/lunar/BUILD-INFO.txt"
 
 # Nothing from the game, no saves (except the checked empty seed), no logs or dumps.
 bad=$(find "$APP" -type f \( -iname '*.bin' -o -iname '*.cue' -o -iname '*.iso' -o -iname '*.sgcd' \

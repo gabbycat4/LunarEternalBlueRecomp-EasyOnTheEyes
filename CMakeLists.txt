@@ -21,7 +21,7 @@ endif()
 set(SEGACD_GAME_TARGET LunarRecomp)
 set(SEGACD_GAME_SOURCES
     game/standalone.c game/standalone_program.c game/lunar_services.c
-    game/presentation.c game/presentation_ui.c game/lunar_motion.c game/lunar_video.c game/lunar_mods.c game/lunar_ff.c game/lunar_state.c game/lunar_slots.c)
+    game/presentation.c game/presentation_ui.c game/lunar_motion.c game/lunar_video.c game/lunar_mods.c game/lunar_ff.c game/lunar_state.c game/lunar_slots.c game/lunar_pad.c)
 list(TRANSFORM SEGACD_GAME_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 add_subdirectory("${SEGACD_ENGINE_ROOT}" runtime)

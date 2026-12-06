@@ -15,6 +15,7 @@
 #include "lunar_state.h"
 #include "lunar_video.h"
 #include "cdd.h"
+#include "lunar_mods.h"
 #include "sha256.h"
 #include "audio.h"
 #include "audio/ym2612.h"
@@ -292,6 +293,7 @@ LunarStateResult lunar_state_restore(SegaCDMachine *m, const uint8_t *blob, size
     if (c->media_cancel) c->media_cancel(c->io.media_user);
     lunar_video_cut();
     segacd_cdd_boost_reset();      /* fast disc: no extra-sector schedule from before the load */
+    lunar_mods_reset();            /* random battles: find the step counter again */
     audio_discard_playback();
     return ok ? LUNAR_STATE_OK : LUNAR_STATE_ERROR;
 }

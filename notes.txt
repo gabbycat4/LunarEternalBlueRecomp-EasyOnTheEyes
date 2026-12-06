@@ -558,3 +558,14 @@ Port: Vay's group logic + lunar_ff.c sound wrap were still in place; F1 Gameplay
 ff1: x3 reached only ~1.3x: worker 11 ms/frame (game + layers). Fix: in fast-forward the
   builder skips all picture work for frames not shown (shown hint from the group count) and
   builds only the soft picture for the shown one. ff2: user "it worked". Task 2 DONE.
+
+## Dec 6 01:18: STOP in the forest (after the Destiny), fast disc level 2 on
+"Native execution stopped result=4 (ADDRESS ERROR) cpu=1 main=FF00DA sub=010E44".
+ASTART $10E2C..: move.b $2E6B9,d0; andi.w #$7F,d0; add.w d0,d0; movea.l $94A0,a0;
+  move.w (a0,d0.w),d0 <- odd address: the table pointer $94A0 (data loaded from disc) was
+  wrong -> real hardware would crash too -> corrupted loaded data. Suspect: 4x reads (the
+  forest load is a frozen screen). No dump that time (run without --dump).
+User replays with LUNAR_FAST_DISC=1 (fast seek only). Meanwhile backpressure made stricter:
+  cdc.c counts a transfer only if >= 2048 bytes (whole sector), so header peeks can't
+  release the next sector. Patch regenerated. NOT yet proven - test level 2 through the
+  forest from work/bram/forest-before-*.brm (several times).

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Vay: Easy on the Eyes
-Comment=Native Linux recomp of Vay (Sega CD) with 240 Hz smooth map scrolling; needs your own disc and BIOS
+Name=Lunar: Eternal Blue - Easy on the Eyes
+Comment=Native Linux recomp of Lunar: Eternal Blue (Sega CD) with 240 Hz smooth scrolling; needs your own disc and BIOS
 Exec=LunarRecomp
-Icon=vay
+Icon=lunar
 Categories=Game;RolePlaying;
 Terminal=false

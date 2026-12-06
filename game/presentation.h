@@ -34,6 +34,11 @@ uint64_t segacd_presentation_frame_ticks(const SegaCDPresentation *presentation)
 /* Nonzero when the HD internal-scale path is in use (needs the live machine pixels). */
 int segacd_presentation_hd_requested(const SegaCDPresentation *presentation);
 int segacd_presentation_is_open(const SegaCDPresentation *presentation);
+/* TV mode (F1 > Video > Screen = TV): call right before a game frame starts. Waits so the
+   frame's work ends just before the TV's next refresh ("late hand-over"; a graphics card that
+   idles most of the frame clocks down and misses refreshes). job_ms = the last game frame's
+   work on the worker. Does nothing outside TV mode. */
+void segacd_presentation_tv_handover(SegaCDPresentation *presentation, double job_ms);
 /* Save states (F1 > Save states). Returns 0 = nothing, 1 = Save State, 2 = Load State
    was chosen; *slot = the slot. The host performs it at its safe point. */
 int segacd_presentation_take_state_request(SegaCDPresentation *presentation, int *slot);

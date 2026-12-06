@@ -84,6 +84,15 @@ struct SegaCDPresentation {
     uint64_t vl_last;
     double vl_sum; unsigned vl_cnt, vl_bad_windows;
     unsigned long long vl_missed, vl_frames;
+    /* TV mode (Dec 6, from WotES): F1 > Video > Screen, chosen at start. One picture per
+     * game frame on a 60 Hz TV, the TV is the clock, late hand-over, report at exit. */
+    int tv;                                   /* 0 monitor, 1 TV, 2 TV fill (this session) */
+    int tv_on, tv_said, tv_handover, cursor_hidden;
+    uint64_t tv_flip, tv_start;
+    double tv_render_ms, tv_work[120], tv_extra_ms, tv_budget_ms, tv_wait_sum, tv_work_sum, tv_work_max;
+    unsigned tv_wi;
+    unsigned long long tv_frames, tv_held, tv_waits, tv_hist[1001];
+    FILE *tv_csv;
 };
 
 /* ------------------------------------------------------------------ frame chart
@@ -296,6 +305,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->gentle_start = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "frame_chart") == 0)
         settings->frame_chart = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "screen") == 0)
+        settings->screen = clamp_value((int)value, 0, 2);
     else if (strcmp(line, "hr_v") == 0)
         settings->hr_v = clamp_value((int)value, 0, 1000);
     else if (strcmp(line, "state_slot") == 0)
@@ -351,7 +362,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -376,7 +387,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.frame_chart,
                               presentation->settings.hr_v,
                               presentation->settings.gentle_start,
-                              presentation->settings.fast_disc);
+                              presentation->settings.fast_disc,
+                              presentation->settings.screen);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -548,6 +560,9 @@ static int map_controller_button(Uint8 button, int menu_open,
         *input = menu_open ? RECOMP_RUNTIME_UI_INPUT_BACK
                            : RECOMP_RUNTIME_UI_INPUT_TOGGLE;
         return 1;
+    case SDL_CONTROLLER_BUTTON_GUIDE:        /* PS button (Dec 6): opens and closes the menu */
+        *input = RECOMP_RUNTIME_UI_INPUT_TOGGLE;
+        return 1;
     default:
         return 0;
     }
@@ -573,6 +588,7 @@ static const char *const lunar_encounter_names[] = {"Normal", "Half", "Quarter",
 static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
 static const char *const lunar_soften_names[] = {"Off", "Light", "Medium", "Strong"};
 static const char *const lunar_fast_disc_names[] = {"Off", "Fast seek", "Fast seek + read"};
+static const char *const lunar_screen_names[] = {"Monitor", "TV 60 Hz", "TV 60 Hz, fill"};
 static const char *const lunar_slot_names[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
 static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.state_slot", "Save states", "State slot",
@@ -587,12 +603,18 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.fast_disc", "Loading", "Fast disc loading",
      "Shorter waits when the game loads from the disc (going into battle, doors, menus). Fast seek: the drive finds data instantly. Fast seek + read: on loading screens (picture standing still) data also arrives 4 times faster; while you play it stays at drive speed so walking stays smooth. Off = the original Sega CD drive speed.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_fast_disc_names, 3, NULL},
+    {"lunar.encounters", "Gameplay", "Random battles",
+     "How often random battles happen in dungeons: Normal, Half, Quarter or Eighth as often. Works by slowing the game's own step counter, so every battle is still a normal battle. Takes effect from your next steps.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_encounter_names, 4, NULL},
     {"lunar.battle_speed", "Gameplay", "Battle speed",
      "Battles run faster: 2x, 3x or 4x game speed (as fast as your computer allows), the sound sped up too (higher pitch). Only during battles; walking, towns and cutscenes stay normal.",
      RECOMP_RUNTIME_UI_CHOICE, 1, 4, 1, lunar_speed_names, 4, NULL},
     {"lunar.high_refresh", "Video", "High refresh rate",
      "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.screen", "Video", "Screen",
+     "Monitor: high refresh rate (e.g. 240 Hz). TV 60 Hz: for a 60 Hz TV such as a plasma - exactly one picture per refresh, the TV paces the game, sharp whole-number size. TV 60 Hz, fill: the same, filling the screen. Takes effect the next time you start the game.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_screen_names, 3, NULL},
     {"lunar.frame_chart", "Video", "Frame chart (F3)",
      "A small box in the top-left corner: P = pictures per second, S = how many of them were smoothed, and one bar per picture (green smooth, orange repeated, red a missed refresh). F3 switches it too.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
@@ -630,6 +652,7 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
     if (!strcmp(item->key, "lunar.frame_chart")) return &p->settings.frame_chart;
     if (!strcmp(item->key, "lunar.gentle_start")) return &p->settings.gentle_start;
     if (!strcmp(item->key, "lunar.fast_disc")) return &p->settings.fast_disc;
+    if (!strcmp(item->key, "lunar.screen")) return &p->settings.screen;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -649,7 +672,9 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
       } }
     p->chart_on = p->settings.frame_chart;
     /* whole-number scale for the logical-size paths (map layers and the ordinary picture) */
-    SDL_RenderSetIntegerScale(p->renderer, p->settings.pixel_perfect ? SDL_TRUE : SDL_FALSE);
+    /* TV: whole-number size forced on (TV) or off (fill) for this session only (not saved) */
+    int whole = p->tv == 1 ? 1 : p->tv == 2 ? 0 : p->settings.pixel_perfect;
+    SDL_RenderSetIntegerScale(p->renderer, whole ? SDL_TRUE : SDL_FALSE);
 }
 static int lunar_get_extra(void *context, const RecompRuntimeUiItem *item, int *value_out) {
     int *v = lunar_setting((SegaCDPresentation *)context, item);
@@ -664,6 +689,7 @@ static int lunar_set_extra(void *context, const RecompRuntimeUiItem *item, int v
     *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOTS) :
          !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.fast_disc") ? clamp_value(value, 0, 2) :
+         !strcmp(item->key, "lunar.screen") ? clamp_value(value, 0, 2) :
          !strcmp(item->key, "lunar.encounters") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.battle_speed") ? clamp_value(value, 1, 4) : (value ? 1 : 0);
     lunar_apply_switches(p);
@@ -799,6 +825,13 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     { const char *e = getenv("LUNAR_ENCOUNTERS"); if (e && *e) presentation->settings.encounters = clamp_value(atoi(e), 0, 3); }
     { const char *e = getenv("LUNAR_SOFTEN"); if (e && *e) presentation->settings.soften = clamp_value(atoi(e), 0, 3); }
     lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
+    presentation->tv = presentation->settings.screen;
+    { const char *e = getenv("LUNAR_SCREEN");      /* wins over the menu: monitor | tv | tvfill */
+      if (e && *e) presentation->tv = !strcmp(e, "tv") || !strcmp(e, "1") ? 1 : !strcmp(e, "tvfill") || !strcmp(e, "2") ? 2 : 0;
+      const char *h = getenv("LUNAR_TV_HANDOVER"); presentation->tv_handover = !(h && *h == '0');
+      const char *c = getenv("LUNAR_TV_CSV");
+      if (presentation->tv && c && *c && (presentation->tv_csv = fopen(c, "w")))
+          fprintf(presentation->tv_csv, "frame,interval_ms,work_ms,render_ms,budget_ms,wait_ms,held\n"); }
     lunar_apply_switches(presentation);
     presentation->internal_scale=genesis_hd_scale((unsigned)presentation->settings.internal_scale);
     presentation->hd_requested=presentation->internal_scale>1||getenv("GENESIS_INTERNAL_SCALE")!=NULL;
@@ -820,7 +853,13 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
                       initial_width * presentation->settings.window_scale,
                       presentation->height * presentation->settings.window_scale);
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,
-                presentation->settings.linear_filter ? "1" : "0");
+                presentation->settings.linear_filter && !presentation->tv ? "1" : "0");
+    if (presentation->tv) {
+        double r = display_rate(presentation);
+        fprintf(stderr, "[tv] Screen: %s - display %.2f Hz: %s%s\n", presentation->tv == 1 ? "TV 60 Hz (whole-number size)" : "TV 60 Hz, fill",
+                r, r >= 58.5 && r <= 61.5 ? "ON (one picture per refresh, the TV is the clock" : "WAITING: not a 60 Hz display, monitor behaviour until it is",
+                r >= 58.5 && r <= 61.5 ? (presentation->tv_handover ? ", late hand-over)" : ", late hand-over OFF by LUNAR_TV_HANDOVER=0)") : "");
+    } else fprintf(stderr, "[tv] Screen: Monitor\n");
     apply_audio(presentation);
 
     memset(&ui_config, 0, sizeof(ui_config));
@@ -872,6 +911,23 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
     if (presentation->vl_frames)
         fprintf(stderr, "[LUNAR-PRESENT] display clock: %llu game frames, missed refreshes %llu%s\n",
                 presentation->vl_frames, presentation->vl_missed, presentation->vl_allowed ? "" : " (turned off by the guard)");
+    if (presentation->tv) {
+        unsigned long long n = 0; for (int i = 0; i <= 1000; ++i) n += presentation->tv_hist[i];
+        double med = 0.0, p99 = 0.0; unsigned long long c = 0;
+        for (int i = 0; i <= 1000 && n; ++i) {
+            c += presentation->tv_hist[i];
+            if (!med && c * 2 >= n) med = i / 10.0;
+            if (!p99 && c * 100 >= n * 99) { p99 = i / 10.0; break; }
+        }
+        fprintf(stderr, "[tv] report: %s, pictures %llu, picture interval median %.1f ms, slowest 1%% %.1f ms, "
+                "REPEATED PICTURES %llu of %llu, work avg %.2f ms max %.2f ms, late hand-over %s (avg wait %.2f ms, budget now %.1f ms)%s\n",
+                presentation->tv == 1 ? "TV 60 Hz" : "TV 60 Hz fill", presentation->tv_frames, med, p99,
+                presentation->tv_held, presentation->tv_frames,
+                presentation->tv_frames ? presentation->tv_work_sum / presentation->tv_frames : 0.0, presentation->tv_work_max,
+                presentation->tv_handover ? "on" : "OFF", presentation->tv_waits ? presentation->tv_wait_sum / presentation->tv_waits : 0.0,
+                presentation->tv_budget_ms, presentation->vl_allowed ? "" : " - VSync lock turned OFF by the guard");
+        if (presentation->tv_csv) fclose(presentation->tv_csv);
+    }
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
     segacd_presentation_ui_destroy(presentation->ui);
     genesis_hd_gpu_destroy(presentation->hd_gpu);
@@ -960,6 +1016,18 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
         return segacd_presentation_blocks_game_input(presentation);
     }
     if (event->type == SDL_CONTROLLERAXISMOTION) {
+        if (was_open && (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)) {
+            /* left stick moves in the menu: one step each time it is pushed past halfway */
+            int x = event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX;
+            int old = x ? presentation->controller_left_x : presentation->controller_left_y, v = event->caxis.value;
+            int was = old < -20000 ? -1 : old > 20000 ? 1 : 0, now = v < -20000 ? -1 : v > 20000 ? 1 : 0;
+            if (now != was) {
+                if (was) segacd_presentation_ui_handle_input(presentation->ui, x ? (was < 0 ? RECOMP_RUNTIME_UI_INPUT_LEFT : RECOMP_RUNTIME_UI_INPUT_RIGHT)
+                                                                               : (was < 0 ? RECOMP_RUNTIME_UI_INPUT_UP : RECOMP_RUNTIME_UI_INPUT_DOWN), 0, 0);
+                if (now) segacd_presentation_ui_handle_input(presentation->ui, x ? (now < 0 ? RECOMP_RUNTIME_UI_INPUT_LEFT : RECOMP_RUNTIME_UI_INPUT_RIGHT)
+                                                                               : (now < 0 ? RECOMP_RUNTIME_UI_INPUT_UP : RECOMP_RUNTIME_UI_INPUT_DOWN), 1, 0);
+            }
+        }
         if (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX)
             presentation->controller_left_x = event->caxis.value;
         else if (event->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)
@@ -1110,14 +1178,85 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
     return 1;
 }
 
+/* TV mode active now: chosen at start, a 58.5-61.5 Hz display, VSync lock not turned off. */
+static int tv_active(SegaCDPresentation *p, double rate)
+{
+    int on = p->tv && p->vl_allowed && rate >= 58.5 && rate <= 61.5;
+    if (on != p->tv_on || !p->tv_said) {
+        if (p->tv && p->tv_said)
+            fprintf(stderr, "[tv] %s (display %.2f Hz)\n", on ? "TV mode ON" : "TV mode paused: not a 60 Hz display or VSync lock off", rate);
+        p->tv_said = 1; p->tv_on = on;
+    }
+    return on;
+}
+/* One TV picture: floor (never faster than 90% of a refresh, if VSync is ignored), present,
+ * measure the interval since the last one; > 1.5 refreshes = a repeated (held) picture. */
+static void tv_present(SegaCDPresentation *p, int kind, double rate)
+{
+    double period = 1000.0 / rate;
+    uint64_t now = SDL_GetPerformanceCounter();
+    if (p->tv_flip) {
+        uint64_t floor_t = p->tv_flip + (uint64_t)(0.9 * period * (double)p->frequency / 1000.0);
+        if (now < floor_t) { genesis_host_wait_until(floor_t, p->frequency); now = SDL_GetPerformanceCounter(); }
+    }
+    p->tv_render_ms = p->tv_start && now > p->tv_start ? (double)(now - p->tv_start) * 1000.0 / (double)p->frequency : 0.0;
+    chart_present(p, kind);
+    uint64_t t = SDL_GetPerformanceCounter();
+    double iv = p->tv_flip ? (double)(t - p->tv_flip) * 1000.0 / (double)p->frequency : 0.0;
+    int held = 0;
+    if (p->tv_flip && iv < 100.0) {
+        int b = (int)(iv * 10.0 + 0.5); if (b > 1000) b = 1000;
+        ++p->tv_hist[b]; ++p->tv_frames;
+        if (iv > 1.5 * period) { held = 1; ++p->tv_held; p->tv_extra_ms += 2.0; if (p->tv_extra_ms > 8.0) p->tv_extra_ms = 8.0; }
+    }
+    if (p->tv_csv)
+        fprintf(p->tv_csv, "%llu,%.2f,%.2f,%.2f,%.2f,,%d\n", p->tv_frames, iv, p->tv_work[(p->tv_wi + 119u) % 120u],
+                p->tv_render_ms, p->tv_budget_ms, held);
+    p->tv_flip = t;
+}
+void segacd_presentation_tv_handover(SegaCDPresentation *p, double job_ms)
+{
+    if (!p) return;
+    uint64_t now = SDL_GetPerformanceCounter();
+    if (!p->tv_on || !p->running || segacd_presentation_ui_is_open(p->ui) || p->fast || !p->tv_flip) { p->tv_start = now; return; }
+    double rate = display_rate(p), period = 1000.0 / rate;
+    double work = job_ms > p->tv_render_ms ? job_ms : p->tv_render_ms;
+    p->tv_work[p->tv_wi] = work; p->tv_wi = (p->tv_wi + 1u) % 120u;          /* the last 2 s */
+    p->tv_work_sum += work; if (work > p->tv_work_max) p->tv_work_max = work;
+    double worst = 0.0; for (int i = 0; i < 120; ++i) if (p->tv_work[i] > worst) worst = p->tv_work[i];
+    p->tv_extra_ms -= 0.02; if (p->tv_extra_ms < 0.0) p->tv_extra_ms = 0.0;   /* after a held picture: slowly back down */
+    p->tv_budget_ms = worst + 3.0 + p->tv_extra_ms;
+    if (p->tv_handover && p->tv_budget_ms < period - 0.5) {
+        uint64_t target = p->tv_flip + (uint64_t)((period - p->tv_budget_ms) * (double)p->frequency / 1000.0);
+        if (now < target && target - now < (uint64_t)p->frequency / 20u) {
+            genesis_host_wait_until(target, p->frequency);
+            uint64_t after = SDL_GetPerformanceCounter();
+            p->tv_wait_sum += (double)(after - now) * 1000.0 / (double)p->frequency; ++p->tv_waits;
+            now = after;
+        }
+    }
+    p->tv_start = now;
+}
+
 /* 1 = this frame was presented as layered pictures; 0 = use the ordinary path. */
 static int present_layered(SegaCDPresentation *p, int width, int height)
 {
     LunarLayer L[LUNAR_LAYER_SLOTS];
     double rate = display_rate(p);
     p->hr_rate = rate;
-    if (rate < 70.0) return 0;                                   /* a 60 Hz display gains nothing */
+    int tvm = tv_active(p, rate);
+    if (rate < 70.0 && !tvm) return 0;                           /* a 60 Hz monitor gains nothing */
     if (p->fast) return 0;      /* battle fast-forward: one plain picture per group (Vay path), no in-betweens */
+    if (tvm) {                  /* TV: one picture per frame at the game's latest positions, the TV is the clock */
+        int n = lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height);
+        if (n <= 0) { if (p->hr_frames) ++p->hr_fallback; return 0; }
+        set_vsync(p, 1);
+        if (!draw_layers(p, L, n, width, height)) return 0;
+        tv_present(p, 1, rate);
+        vlock_account(p, 1, rate);
+        ++p->hr_pictures; ++p->hr_frames;
+        return 1;
+    }
     if (lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height) <= 0) { if (p->hr_frames) ++p->hr_fallback; return 0; }
     uint64_t ready = SDL_GetPerformanceCounter();
     if (p->hr_return_at && ready > p->hr_return_at) {           /* game step since the last layered return */
@@ -1202,7 +1341,11 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
     const void *upload_pixels=pixels;
     int upload_pitch=source_pitch_bytes;
     int ui_open=segacd_presentation_ui_is_open(presentation->ui);
-    if(presentation->high_refresh&&presentation->running&&!ui_open&&!presentation->hd_requested&&
+    if(presentation->tv){       /* TV: no mouse pointer while playing */
+        int hide=!ui_open;
+        if(hide!=presentation->cursor_hidden){SDL_ShowCursor(hide?SDL_DISABLE:SDL_ENABLE);presentation->cursor_hidden=hide;}
+    }
+    if((presentation->high_refresh||presentation->tv)&&presentation->running&&!ui_open&&!presentation->hd_requested&&
        !presentation->settings.linear_filter&&present_layered(presentation,width,height))
         return 1;   /* width/height stay those of the ordinary texture */
     presentation->hr_return_at=0;
@@ -1260,6 +1403,17 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
      * picture goes out on every display-clock slot of this game frame (exactly like the map
      * path, so ~4 per frame at 240 Hz), keeping a steady display-rate signal (no
      * variable-refresh swings between maps and battles). Nothing changes on screen. */
+    if (presentation->tv && presentation->running && !ui_open && !presentation->fast) {
+        double tr = display_rate(presentation);
+        if (tv_active(presentation, tr)) {   /* TV: battles, movies, menus - one picture per frame, the TV is the clock */
+            set_vsync(presentation, 1);
+            tv_present(presentation, 2, tr);
+            vlock_account(presentation, 1, tr);
+            presentation->width = width;
+            presentation->height = height;
+            return 1;
+        }
+    }
     double repeat_rate = (presentation->running && presentation->high_refresh && !ui_open && !presentation->fast)
                          ? display_rate(presentation) : 0.0;
     int rvn = repeat_rate >= 70.0 ? vlock_n(presentation, repeat_rate) : 0;
