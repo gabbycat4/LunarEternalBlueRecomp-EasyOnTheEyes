@@ -13,6 +13,7 @@
 #include "lunar_widescreen.h"
 #include "lunar_motion.h"
 #include "lunar_video.h"
+#include "cdd.h"
 #include "lunar_mods.h"
 #include "lunar_ff.h"
 #include "lunar_state.h"
@@ -33,6 +34,26 @@
  * thread shows the previous frame's pictures (240 Hz needs ~16 ms of
  * presentation per frame; the game step takes ~8-9 ms). */
 static M68kStepResult lunar_job_result;
+extern FILE *lunar_timing_log;                 /* presentation.c */
+extern int lunar_fast_read;                    /* presentation.c: Fast disc loading = Fast seek + read */
+/* FAST READ ONLY WHILE THE PICTURE IS FROZEN (Dec 6, town1 vs town2): with 4x reads during
+ * play the game takes in several streamed sectors at once and pauses its camera 3 frames
+ * at a time (entering a town: move 14 / stop 3) - a stutter; at drive speed the same
+ * streaming costs only rare 1-frame pauses. Every big wait measured (into/out of battle,
+ * doors) is a frozen-screen load, so: boost (75 + 3x75 sectors/s) only after the game's
+ * picture has stayed identical for 4 frames; any change -> original speed next frame. */
+static uint64_t still_hash; static unsigned still_frames;
+static void fast_read_frame(const SegaCDMachine *m)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned y = 0; y < m->height && y < GVDP_MAX_HEIGHT; y += 2)
+        for (unsigned x = 0; x < m->width && x < GVDP_MAX_WIDTH; x += 4) { h ^= m->pixels[y][x]; h *= 1099511628211ull; }
+    still_frames = h == still_hash ? still_frames + 1 : 0;
+    still_hash = h;
+    segacd_cdd_read_boost = lunar_fast_read && still_frames >= 4 ? 3u : 1u;
+}
+static uint64_t tl_now(void){return SDL_GetPerformanceCounter()*1000000ull/SDL_GetPerformanceFrequency();}
+static uint64_t tl_job_us;                     /* worker: game frame + layer build, us */
 /* LUNAR_CD_LOG=file.csv (Dec 5, load-time study): one row per frame with what the CD drive
  * did - status (0 stop 1 play 2 seek 3 scan 4 pause ...), LBA, data/audio sectors delivered
  * this frame - plus whether the picture changed (to tell loading from the game's own effects). */
@@ -53,8 +74,10 @@ static void cd_log_frame(const SegaCDMachine *m)
 /* The worker also builds the frame's 240 Hz layers (lunar_video.c, hidden bank) so the main
  * thread only hands out pictures; the presenter keeps showing the previous bank meanwhile. */
 static void lunar_frame_job(void *machine) {
+    uint64_t t0 = lunar_timing_log ? tl_now() : 0;
     lunar_job_result = segacd_machine_run_frame((SegaCDMachine *)machine);
     if (lunar_job_result == M68K_STEP_OK) lunar_video_frame((SegaCDMachine *)machine);
+    if (lunar_timing_log) tl_job_us = tl_now() - t0;
 }
 
 extern const SegaCDNativeProgram *segacd_standalone_program(void);
@@ -350,6 +373,8 @@ int main(int argc,char **argv)
     }
     lunar_mods_init();
     {   const char *cl=getenv("LUNAR_CD_LOG");
+        const char *tlp=getenv("LUNAR_TIMING_LOG");
+        if(tlp&&*tlp){lunar_timing_log=fopen(tlp,"w");if(lunar_timing_log)fprintf(stderr,"[LUNAR-PRESENT] timing log -> %s\n",tlp);}
         if(cl&&*cl){cd_log=fopen(cl,"w");if(cd_log){fprintf(cd_log,"frame,status,lba,seeking,data_sectors,cdda_sectors,pic_changed,width\n");
             fprintf(stderr,"[LUNAR-CD] disc log -> %s\n",cl);}}
     }
@@ -364,6 +389,7 @@ int main(int argc,char **argv)
         if(backup_writer&&!genesis_persist_poll(backup_writer)) {
             fprintf(stderr,"Backup write failed; previous save retained\n");exit_code=4;break;
         }
+        uint64_t tl_top = lunar_timing_log ? tl_now() : 0;
         SDL_Event event;
         while(SDL_PollEvent(&event)) {
             if(event.type==SDL_QUIT)quit=1;
@@ -410,6 +436,7 @@ int main(int argc,char **argv)
             M68kStepResult result;
             if(game_worker) {
                 /* Frame N runs on the worker; meanwhile the pictures of frame N-1 are shown. */
+                uint64_t tl_start = lunar_timing_log ? tl_now() : 0;
                 genesis_worker_start(game_worker,lunar_frame_job,&machine);
                 int shown_ok=1;
                 uint64_t ff_t0=SDL_GetPerformanceCounter();
@@ -419,7 +446,14 @@ int main(int argc,char **argv)
                     shown_ok=segacd_presentation_present(presentation,shown,(int)shown_w,(int)shown_h,
                         (int)(GVDP_MAX_WIDTH*sizeof(uint32_t)));
                 }
+                uint64_t tl_presented = lunar_timing_log ? tl_now() : 0;
                 genesis_worker_join(game_worker);
+                if(lunar_timing_log) {
+                    uint64_t tl_joined=tl_now();
+                    fprintf(lunar_timing_log,"F %llu %llu pre %llu present %llu joinwait %llu job %llu\n",
+                        (unsigned long long)machine.frames,(unsigned long long)tl_start,(unsigned long long)(tl_start-tl_top),
+                        (unsigned long long)(tl_presented-tl_start),(unsigned long long)(tl_joined-tl_presented),(unsigned long long)tl_job_us);
+                }
                 result=lunar_job_result;
                 if(ff_in&&!ff_group_done) {                 /* a frame with no picture: learn its cost */
                     uint64_t dt=SDL_GetPerformanceCounter()-ff_t0;
@@ -429,12 +463,15 @@ int main(int argc,char **argv)
             } else result=segacd_machine_run_frame(&machine);
             if(result!=M68K_STEP_OK){fprintf(stderr,"Native execution stopped result=%u cpu=%u main=%06X sub=%06X Z80=%04X miss=%04X at Subclock=%llu\n",result,machine.coordinator.last_cpu,machine.coordinator.cpu[0].state.regs.PC,machine.coordinator.cpu[1].state.regs.PC,machine.z80.state.pc,machine.z80.miss_pc,(unsigned long long)machine.coordinator.device_time);exit_code=3;break;}
             lunar_motion_frame(&machine);
+            fast_read_frame(&machine);      /* between frames: the worker is joined */
             cd_log_frame(&machine);
             lunar_ramlog_frame(&machine);
             if(!game_worker)lunar_video_frame(&machine);
             lunar_video_publish();          /* worker joined: its layers become the shown ones */
             lunar_mods_frame();          /* between frames: the worker is joined */
+            uint64_t tl_a0 = lunar_timing_log ? tl_now() : 0;
             SegaCDNativeAudioResult ar=segacd_native_audio_finish_frame(audio,machine.frames*896040u,(uint32_t)machine.frames,!headless);
+            if(lunar_timing_log)fprintf(lunar_timing_log,"A %llu %llu\n",(unsigned long long)machine.frames,(unsigned long long)(tl_now()-tl_a0));
             if(ar!=SEGACD_NATIVE_AUDIO_OK){fprintf(stderr,"Audio stopped result=%u at frame=%llu\n",ar,(unsigned long long)machine.frames);exit_code=3;break;}
             if(state_selftest) {       /* safe point, audio included: capture / record / restore (lunar_state.c) */
                 int st=lunar_state_selftest_frame(&machine);
@@ -559,6 +596,7 @@ int main(int argc,char **argv)
     if(!lunar_motion_close())fprintf(stderr,"Motion log write failed\n");
     lunar_video_close();
     if(cd_log)fclose(cd_log);
+    if(lunar_timing_log){fclose(lunar_timing_log);lunar_timing_log=NULL;}
     lunar_ramlog_close();
     lunar_mods_report();
     lunar_ff_report();

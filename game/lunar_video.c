@@ -95,7 +95,7 @@ typedef struct {
     uint32_t W0[VV_H * VV_W], W2[VV_H * VV_W]; /* window plane pixels, still */
     uint32_t S0[VV_H * VV_W], S2[VV_H * VV_W];
     VVSLayer sg[VG][2];
-    int      gn, gdx[VG], gdy[VG], grank[VG], gorder[VG], glide_ok;
+    int      gn, gdx[VG], gdy[VG], grank[VG], gorder[VG], glide_ok, ganch[VG];
     int      lay_ok, lay_D, lay_Dy, lay_DA, lay_DAy, lay_w, lay_h, clip[4], aclip[4], nonempty[8];
     uint64_t serial;                           /* version of these layers */
     double   g[4];                             /* steady camera: x0, x slope, y0, y slope */
@@ -120,6 +120,7 @@ static int   s_built;                          /* lunar_video_frame ran since th
 #define s_gdy (BO->gdy)
 #define s_grank (BO->grank)
 #define s_gorder (BO->gorder)
+#define s_ganch (BO->ganch)
 #define s_glide_ok (BO->glide_ok)
 #define s_lay_ok (BO->lay_ok)
 #define s_lay_D (BO->lay_D)
@@ -202,7 +203,7 @@ static uint32_t argb(const uint32_t *pal, unsigned i) { return pal[i & 63u] | 0x
  * frames' plane bytes are kept with their plane positions (P = sum of D, so a world point
  * at screen x now was at x + (P_now - P_k) in frame k) and margins take the newest frame
  * that had the point on screen. Cleared on every cut. */
-#define VHIST 6
+#define VHIST 10
 typedef struct { int valid, pbx, pby, pax, pay; uint8_t a[VV_H][VV_W], b[VV_H][VV_W]; } VVHist;
 static VVHist s_hist[VHIST];
 static int s_hist_new = -1;                   /* index of the newest entry */
@@ -399,7 +400,7 @@ static void check_prev(const VVFrame *f, unsigned long long *cmp, unsigned long 
  * (WotES rule: exact at offset 0, no holes when sprites separate). Only pixels
  * the real frame shows as sprite are drawn. If the composed layers don't equal
  * the real picture, the frame uses the still S0/S2 layers. LUNAR_SPRITE_GLIDE=0 = off. */
-typedef struct { int x, y, w, h, entry, order; uint16_t attr; } VVSpr;
+typedef struct { int x, y, w, h, entry, order; uint16_t attr; int anch; } VVSpr;   /* anch: screen-anchored (party) */
 static VVSpr    s_pspr[VSPR]; static int s_pspr_n, s_pspr_ok;
 static int      s_glide = -1;
 static unsigned long long s_g_frames, s_g_fail, s_g_moving_spr, s_g_unmatched;
@@ -412,7 +413,7 @@ static int sat_list(const GVDP *v, VVSpr *out)
     for (int k = 0; k < lim; ++k) {
         uint32_t e = base + (uint32_t)link * 8u;
         uint16_t w0 = rd16(v, e), w1 = rd16(v, e + 2), w2 = rd16(v, e + 4), w3 = rd16(v, e + 6);
-        VVSpr *sp = &out[n++];
+        VVSpr *sp = &out[n++]; sp->anch = 0;
         sp->y = (int)(w0 & 0x1FF) - 128; sp->x = (int)(w3 & 0x1FF) - 128;
         sp->w = (((w1 >> 10) & 3) + 1) * 8; sp->h = (((w1 >> 8) & 3) + 1) * 8;
         sp->attr = w2; sp->entry = link; sp->order = k;
@@ -423,25 +424,31 @@ static int sat_list(const GVDP *v, VVSpr *out)
 }
 
 /* Offset (old - new screen position) of sprite c; *matched = 0 when not found. */
-static void sprite_delta(const VVSpr *c, int D, int Dy, int *dx, int *dy, int *matched)
+static void sprite_delta(const VVSpr *c, int D, int Dy, int *dx, int *dy, int *matched, int *pidx)
 {
-    *dx = D; *dy = Dy; *matched = 0;
+    *dx = D; *dy = Dy; *matched = 0; *pidx = -1;
     if (!s_pspr_ok) return;
     for (int i = 0; i < s_pspr_n; ++i) {                 /* same SAT entry, same size */
         const VVSpr *p = &s_pspr[i];
         if (p->entry != c->entry || p->w != c->w || p->h != c->h || p->x == -128) continue;
         int ex = p->x - c->x, ey = p->y - c->y;
-        if (abs(ex - D) <= 8 && abs(ey - Dy) <= 8) { *dx = ex; *dy = ey; *matched = 1; return; }
+        if (abs(ex - D) <= 8 && abs(ey - Dy) <= 8) { *dx = ex; *dy = ey; *matched = 1; *pidx = i; return; }
     }
     int best = 1 << 30;                                  /* same tiles + palette, nearest */
     for (int i = 0; i < s_pspr_n; ++i) {
         const VVSpr *p = &s_pspr[i];
         if (p->w != c->w || p->h != c->h || (p->attr & 0x67FF) != (c->attr & 0x67FF) || p->x == -128) continue;
         int ex = p->x - c->x, ey = p->y - c->y, d = abs(ex - D) + abs(ey - Dy);
-        if (abs(ex - D) <= 8 && abs(ey - Dy) <= 8 && d < best) { best = d; *dx = ex; *dy = ey; *matched = 1; }
+        if (abs(ex - D) <= 8 && abs(ey - Dy) <= 8 && d < best) { best = d; *dx = ex; *dy = ey; *matched = 1; *pidx = i; }
     }
 }
 
+/* LUNAR_SPRITE_LOG=file (Dec 5, character-stutter study): per layered frame one line
+ * "F frame D Dy g0 gslopeX g0y gslopeY glide_ok" then one "S entry x y w h tile dx dy" per
+ * visible sprite (dx/dy = the glide offset at phase 0, i.e. old - new screen position). */
+static FILE *s_slog;
+static int s_slog_tried;
+static VVSpr s_lspr[VSPR]; static int s_lsdx[VSPR], s_lsdy[VSPR], s_lsn;
 static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, int Dy)
 {
     const GVDP *v = &f->vdp;
@@ -455,14 +462,22 @@ static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, in
     int n = sat_list(v, spr), sg[VSPR];
     s_gn = 0;
     for (int i = 0; i < n; ++i) {
-        int dx = 0, dy = 0, m = 0;
-        if (spr[i].x != -128) sprite_delta(&spr[i], D, Dy, &dx, &dy, &m);
+        int dx = 0, dy = 0, m = 0, pi = -1;
+        if (spr[i].x != -128) sprite_delta(&spr[i], D, Dy, &dx, &dy, &m, &pi);
+        /* SCREEN-ANCHORED (Dec 6, spr1 log: the party hopped 1 screen px at irregular moments
+         * while scrolling, because the steady-camera shift - which changes slowly as its buffer
+         * refills - moved the party too). A sprite that stays put on screen while the camera
+         * moves is the party: it gets no steady shift. While the camera is still, the flag is
+         * carried over from the matched sprite of the previous frame (so at a stop the map eases
+         * in under the party, and standing NPCs keep moving with the map). */
+        spr[i].anch = (D || Dy) ? (m && dx == 0 && dy == 0) : (m && pi >= 0 ? s_pspr[pi].anch : 0);
+        int an = spr[i].anch;
         if (spr[i].x != -128 && !m) ++s_g_unmatched;
         if (dx != D || dy != Dy) ++s_g_moving_spr;
         int g = 0;
-        for (; g < s_gn; ++g) if (s_gdx[g] == dx && s_gdy[g] == dy) break;
+        for (; g < s_gn; ++g) if (s_gdx[g] == dx && s_gdy[g] == dy && s_ganch[g] == an) break;
         if (g == s_gn) {
-            if (s_gn < VG) { s_gdx[g] = dx; s_gdy[g] = dy; s_grank[g] = INT_MAX; ++s_gn; }
+            if (s_gn < VG) { s_gdx[g] = dx; s_gdy[g] = dy; s_ganch[g] = an; s_grank[g] = INT_MAX; ++s_gn; }
             else {                                           /* too many: closest group */
                 int bd = 1 << 30; g = 0;
                 for (int k = 0; k < s_gn; ++k) { int d = abs(s_gdx[k] - dx) + abs(s_gdy[k] - dy); if (d < bd) { bd = d; g = k; } }
@@ -470,6 +485,7 @@ static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, in
         }
         sg[i] = g;
         if (spr[i].order < s_grank[g]) s_grank[g] = spr[i].order;
+        if (i < VSPR) { s_lspr[i] = spr[i]; s_lsdx[i] = s_gdx[g]; s_lsdy[i] = s_gdy[g]; s_lsn = i + 1; }
     }
     for (int g = 0; g < s_gn; ++g) s_gorder[g] = g;          /* back to front: highest rank first */
     for (int a = 1; a < s_gn; ++a)
@@ -696,7 +712,7 @@ const uint32_t *lunar_video_soft_picture(unsigned width, unsigned height)
  * measured pattern: 1.64..1.85 px per frame instead of 2,2,..,0; lag <= ~2.5 px.
  * Everything in the world (planes + sprites) shifts by the same lag g(p), so nothing
  * separates. A cut or a frame without layers resets it. LUNAR_STEADY_CAMERA=0 = off. */
-typedef struct { double lag; int hist[16], nh, zeros, still, ramp; double ge0, gslope; } VVSteady;
+typedef struct { double lag; int hist[32], nh, zeros, still, ramp; double ge0, gslope; } VVSteady;
 static VVSteady s_st[2];
 static int s_steady = -1;
 /* GENTLE START (Dec 5, user idea session; ON by default since the user tested it): the start-of-walk flash on busy floors comes
@@ -721,34 +737,48 @@ void lunar_video_set_steady(int on) { s_steady = on != 0; }   /* read by the bui
  * the next (v1: up to 0.38 vertical / 0.77 horizontal). Never ahead of the real camera,
  * never backwards; 3 frames without a move = the walk ended -> ease in from behind. */
 static int sgn_i(int x) { return (x > 0) - (x < 0); }
+/* v3 (Dec 6, town1.csv: entering a town the game moves 14 frames, stops 3, repeatedly, for
+ * ~3 s while it streams from the disc). v2 called 3 still frames "walk ended" and its speed
+ * (median of moving steps = 2.0) was above the real average (1.65), so the 6 px buffer
+ * drained and the picture stopped at every pause. v3: speed = TRIANGLE-weighted mean of
+ * the last 32 frames of this walk INCLUDING pauses (pauses fade in and out, no steps),
+ * buffer L = 5 frames of that speed, a walk ends after 8 still frames, and from the 2nd still
+ * frame the speed is capped at half the remaining lag (eases out at a real stop).
+ * Offline on the real sequences (~/scratch/steady2.py): town entrance 1.5..1.8 px/frame
+ * (v2 dropped to 0, max jump 1.70 -> 0.25); normal walks unchanged. */
 static void steady_axis(VVSteady *a, int d)
 {
     double e_prev = a->lag, e = e_prev + d;               /* real - shown, after this frame's move */
-    int starting = d && !a->nh && a->still >= 8 && s_gentle;  /* a walk from standing */
+    int any = 0;
+    for (int i = 0; i < a->nh; ++i) any |= a->hist[i] != 0;
+    int starting = d && !any && a->still >= 8 && s_gentle;  /* a walk from standing */
     a->still = d ? 0 : a->still + 1;
     a->zeros = d ? 0 : a->zeros + 1;
-    if (d && a->nh && sgn_i(a->hist[a->nh - 1]) != sgn_i(d)) a->nh = 0;   /* turned round */
-    if (a->zeros >= 3) { a->nh = 0; a->ramp = 0; }                        /* the walk ended */
-    if (starting) a->ramp = 1;
-    if (d) {
-        if (a->nh == 16) { memmove(a->hist, a->hist + 1, 15 * sizeof(int)); a->nh = 15; }
+    if (d) for (int i = 0; i < a->nh; ++i) if (a->hist[i] && sgn_i(a->hist[i]) != sgn_i(d)) { a->nh = 0; break; }   /* turned round */
+    if (a->zeros >= 8) { a->nh = 0; a->ramp = 0; }                                 /* the walk ended */
+    if (d || a->nh) {
+        if (a->nh == 32) { memmove(a->hist, a->hist + 1, 31 * sizeof(int)); a->nh = 31; }
         a->hist[a->nh++] = d;
     }
+    if (starting) a->ramp = 1;
+    any = 0;
+    for (int i = 0; i < a->nh; ++i) any |= a->hist[i] != 0;
     double v;
-    if (a->nh) {
-        int t[16], n = a->nh;
-        memcpy(t, a->hist, (size_t)n * sizeof(int));
-        for (int i = 1; i < n; ++i) for (int j = i; j > 0 && t[j - 1] > t[j]; --j) { int x = t[j]; t[j] = t[j - 1]; t[j - 1] = x; }
-        double sp = t[n / 2], sg = sp > 0 ? 1.0 : -1.0, L = 3.0 * sp;   /* L has the walk's sign */
+    if (any) {
+        double sw = 0.0, sum = 0.0;
+        for (int i = 0; i < a->nh; ++i) { int w = i + 1 < a->nh - i ? i + 1 : a->nh - i; sw += w; sum += (double)w * a->hist[i]; }
+        double sp = sum / sw, sg = sp > 0 ? 1.0 : -1.0, L = 5.0 * sp;   /* L has the walk's sign */
         v = sp + 0.05 * (e - sp - L);
         if (a->ramp) {                                     /* gentle start: speed cap ramps up */
             double cap = sp * a->ramp / GS_RAMP;
             if (sg * v > sg * cap) v = cap;
             a->ramp = a->ramp < GS_RAMP ? a->ramp + 1 : 0;
         }
-        double lo = 0.0, hi = sg * e;                    /* in the walk's direction: 0 .. e */
-        double sv = sg * v; if (sv > hi) sv = hi; if (sv < lo) sv = lo;
+        double sv = sg * v, hi = sg * e;
+        if (sv > hi) sv = hi;
+        if (sv < 0.0) sv = 0.0;
         v = sg * sv;
+        if (a->zeros >= 2 && (v > 0 ? v : -v) > (e > 0 ? e : -e) * 0.5) v = e * 0.5;   /* ease out */
     } else v = (e < 0.6 && e > -0.6) ? e : e * 0.5;        /* standing: ease in */
     double lag = e - v;
     if (lag > 12.0) { v += lag - 12.0; lag = 12.0; }
@@ -841,6 +871,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
             }
             if (ok && s_glide) {
                 if (cut) s_pspr_ok = 0;                     /* no motion across a cut */
+                s_lsn = 0;
                 build_sprite_groups(f, pal, D, Dy);
                 unsigned long long dg = check_groups(f);
                 s_glide_ok = dg == 0;
@@ -858,6 +889,20 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
         s_prev_ok = ok; s_prev_H = Hn; s_prev_V = Vn; s_prev_AH = AHn; s_prev_AV = AVn; s_prev_w = W; s_prev_h = H;
         if (ok) { memcpy(s_psrc, s_rows.src, sizeof s_psrc); memcpy(s_pb, s_rows.b, sizeof s_pb); memcpy(s_pa, s_rows.a, sizeof s_pa);
                   memcpy(s_preal, f->real, sizeof s_preal); }
+        if (!s_slog_tried) {
+            s_slog_tried = 1;
+            const char *e = getenv("LUNAR_SPRITE_LOG");
+            if (e && *e && (s_slog = fopen(e, "w"))) fprintf(stderr, "[LUNAR-VIDEO] sprite log -> %s\n", e);
+        }
+        if (s_slog && ok) {
+            fprintf(s_slog, "F %llu %d %d %.3f %.3f %.3f %.3f %d %d\n", frame, D, Dy, BO->g[0], BO->g[1], BO->g[2], BO->g[3], s_glide_ok, cut);
+            for (int i = 0; i < s_lsn; ++i) {
+                const VVSpr *sp = &s_lspr[i];
+                if (sp->x <= -32 || sp->x >= W || sp->y <= -32 || sp->y >= H) continue;
+                fprintf(s_slog, "S %d %d %d %d %d %u %d %d %d\n", sp->entry, sp->x, sp->y, sp->w, sp->h,
+                        (unsigned)(sp->attr & 0x7FF), s_lsdx[i], s_lsdy[i], sp->anch);
+            }
+        }
         int gm = 0;
         for (int g = 0; g < s_gn; ++g) gm += s_gdx[g] != D || s_gdy[g] != Dy;
         snprintf(cols, n, ",1,%d,%d,%d,%d,%llu,%llu,%llu,%.3f,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d", ok, cut, D, Dy, d0, cmp, bad, ms,
@@ -1014,6 +1059,7 @@ void lunar_video_frame(const SegaCDMachine *m)
 
 void lunar_video_close(void)
 {
+    if (s_slog) { fclose(s_slog); s_slog = NULL; }
     if (s_l_frames)
         fprintf(stderr, "[LUNAR-VIDEO] layered frames %llu of %llu field frames; accepted with VRAM written mid-frame %llu\n",
                 s_l_ok, s_l_frames, s_l_vram_accept);
@@ -1074,7 +1120,8 @@ static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, do
         const VVSLayer *L = &s_sg[g][pass];
         if (L->x1 <= L->x0) continue;
         put_layer(&out[k++], 4u + 2u * (unsigned)g + (unsigned)pass, &L->px[L->y0 * VV_W + L->x0],
-                  L->x1 - L->x0, L->y1 - L->y0, VV_W, L->x0 + s_gdx[g] * q + gx, L->y0 + s_gdy[g] * q + gy, NULL);
+                  L->x1 - L->x0, L->y1 - L->y0, VV_W, L->x0 + s_gdx[g] * q + (s_ganch[g] ? 0.0 : gx),
+                  L->y0 + s_gdy[g] * q + (s_ganch[g] ? 0.0 : gy), NULL);   /* party: no steady shift */
     }
     return k;
 }

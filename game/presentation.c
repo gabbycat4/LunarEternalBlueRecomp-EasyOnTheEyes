@@ -204,6 +204,11 @@ static void chart_draw(SegaCDPresentation *p)
     SDL_SetRenderDrawColor(r, 0, 0, 0, 255);   /* Dec 5 bug: a white draw colour left here made the
                                                   next SDL_RenderClear paint the borders white */
 }
+/* LUNAR_TIMING_LOG=file (Dec 6, missed-refresh hunt): standalone.c writes one "F" line per
+ * game frame (phase times), chart_present one "P" line per picture: time us, interval us,
+ * kind (1 layered, 2 repeat, 3 plain), 1 = missed refresh (> 1.5 refreshes). */
+FILE *lunar_timing_log;
+int lunar_fast_read;                           /* Fast disc loading level 2 chosen (standalone.c applies it) */
 /* Every picture goes out through here: overlay, present, record. */
 static void chart_present(SegaCDPresentation *p, int kind)
 {
@@ -213,6 +218,11 @@ static void chart_present(SegaCDPresentation *p, int kind)
     if (p->vsync_on == 1 && p->chart_count) {
         double ms = (double)(t - p->chart_t[(p->chart_head + 511u) & 511u]) * 1000.0 / (double)p->frequency;
         if (ms > 1500.0 / display_rate(p) && ms < 100.0) ++p->vl_missed;
+    }
+    if (lunar_timing_log && p->chart_count) {
+        double us = (double)(t - p->chart_t[(p->chart_head + 511u) & 511u]) * 1e6 / (double)p->frequency;
+        fprintf(lunar_timing_log, "P %llu %.0f %d %d\n", (unsigned long long)(t * 1000000ull / p->frequency), us, kind,
+                us > 1.5e6 / display_rate(p) && us < 100000.0);
     }
     p->chart_t[p->chart_head] = t;
     p->chart_kind[p->chart_head] = (uint8_t)kind;
@@ -575,7 +585,7 @@ static const RecompRuntimeUiItem lunar_items[] = {
      "Continue from the state in the chosen slot. Your in-game saves stay as they are now.",
      RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL},
     {"lunar.fast_disc", "Loading", "Fast disc loading",
-     "Shorter waits when the game loads from the disc (going into battle, doors, menus). Fast seek: the drive finds data instantly. Fast seek + read: data also arrives 4 times faster. Off = the original Sega CD drive speed.",
+     "Shorter waits when the game loads from the disc (going into battle, doors, menus). Fast seek: the drive finds data instantly. Fast seek + read: on loading screens (picture standing still) data also arrives 4 times faster; while you play it stays at drive speed so walking stays smooth. Off = the original Sega CD drive speed.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, lunar_fast_disc_names, 3, NULL},
     {"lunar.high_refresh", "Video", "High refresh rate",
      "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
@@ -628,11 +638,11 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_video_set_steady(p->settings.steady_camera);
     lunar_video_set_gentle(p->settings.gentle_start);
     segacd_cdd_fast_seek = p->settings.fast_disc >= 1;          /* engine patch: fastdisc (cdd.c) */
-    segacd_cdd_read_boost = p->settings.fast_disc >= 2 ? 3u : 1u;   /* 75 + 3x75 extra = 300 sectors/s = 4x (VM harness) */
+    lunar_fast_read = p->settings.fast_disc >= 2;   /* standalone.c boosts reads only while the picture is frozen */
     { static int shown = -1;
       if (shown != p->settings.fast_disc) {
           shown = p->settings.fast_disc;
-          fprintf(stderr, "[LUNAR-CD] fast disc loading: %s\n", shown == 2 ? "fast seek + 4x data reads" : shown == 1 ? "fast seek" : "off (original drive)");
+          fprintf(stderr, "[LUNAR-CD] fast disc loading: %s\n", shown == 2 ? "fast seek + 4x reads on frozen loading screens" : shown == 1 ? "fast seek" : "off (original drive)");
       } }
     p->chart_on = p->settings.frame_chart;
     /* whole-number scale for the logical-size paths (map layers and the ordinary picture) */

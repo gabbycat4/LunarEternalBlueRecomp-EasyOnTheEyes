@@ -511,3 +511,37 @@ cd4 (backpressure, level 2): boots fine; user: loading good, music fine, save/re
   map 6.2 -> 5.1 s (rest = the game's own results/waits), short load 0.4 s same; town loads
   ~half. Up to 4 sectors/frame (BIOS-paced). Missed refreshes 27/25,042, audio 0 faults.
   -> Fast disc loading default = 2 (Fast seek + read).
+
+## Dec 6: character stutter (task 1) - found and fixed
+User: party stutters only while the screen scrolls; fine at map edges (camera still).
+spr1 (LUNAR_SPRITE_LOG): party = leader + 2 followers at screen x128 (y 112/90/76), glide
+  offset 0 = screen-fixed; in game px the party is smooth. BUT the steady-camera shift g
+  (which changes slowly while its buffer refills: gentle start, after each game pause)
+  moved the party too -> at 4.82x the party hopped 1 SCREEN px at irregular intervals
+  (every 4,5,6,7,10,13,16 pictures) = the stutter. Camera still -> g = 0 -> no hops.
+Fix: screen-anchored sprites (glide offset 0 while the camera moves; flag carried through
+  frame-to-frame matching while the camera is still) get no steady shift; groups keyed by
+  (dx, dy, anchored). Map + world sprites (NPCs) keep the shift. At a stop the map eases in
+  under the party. Backup work/lunar_video.c.before-anchor. Sprite log has the flag (9th).
+Dec 6 (later): party steady after the anchor fix (user: "totally fixed"). time1: 5 missed
+  refreshes (startup only) -> spr2's 329 came from the sprite log / MangoHUD, not the game.
+  Remaining: stutter for ~3 s after ENTERING A TOWN from the world map. town1.csv: the game
+  moves 14 frames / stops 3, repeatedly, while it streams from the disc; steady v2 treated
+  3 still frames as "walk ended" and its median speed (2.0) > real average (1.65) -> buffer
+  drained -> picture stopped at each pause.
+Steady camera v3: triangle-weighted mean of the last 32 frames INCLUDING pauses, buffer 5
+  frames, walk ends after 8 still frames, ease-out (cap at half the remaining lag) from the
+  2nd still frame. VHIST 6 -> 10. Offline on town1/hr7: town 1.5..1.8 px/frame (max jump
+  1.70 -> 0.25), normal walks unchanged, real stop eases 1.4 0.7 0.3 0. C == python
+  (max diff 0.00005 on all sequences). Backup work/lunar_video.c.before-steady3.
+Town-entry hitch, part 2 (user A/B in town2: fine with Fast disc OFF). Cause: with 4x reads
+  during play the game takes several streamed sectors per frame -> camera pauses of 3 frames
+  (town1: move 14 / stop 3); at drive speed only rare 1-frame pauses (town2 off-phase).
+  Timing was fine (steady3: 4 missed refreshes). Fix: standalone.c fast_read_frame(): read
+  boost only when the game's picture has been identical for 4 frames (frozen loading
+  screens); any change -> drive speed next frame. Fast seek stays always on. Battle/door
+  loads were all frozen-screen in cd1, so their savings remain. Backups *.before-stillboost.
+cd5 (frozen-screen boost): user "worked incredibly" - town entry smooth with Fast disc on.
+  Battle-exit waits 5.0-5.2 s (cd4 5.1, original 6.2) -> savings kept. 16 missed refreshes
+  in 9,586 frames, audio 0 faults. TASK 1 (character stutter) DONE: anchor fix + steady v3
+  + read boost only on frozen screens.

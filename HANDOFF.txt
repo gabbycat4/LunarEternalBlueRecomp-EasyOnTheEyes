@@ -95,3 +95,28 @@ NEXT SESSION (user, before the plasma TV): CHARACTER MOVEMENT STUTTER while walk
   Off, Steady camera Off.
 Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, logs back to
   ~/Projects/PlasmaTVtest/).
+
+## PLAN (user, Dec 5 23:57) - in this order
+ 1. CHARACTER SPRITE STUTTER while walking (worse right/left, some up/down) at 240 Hz.
+ 2. BATTLE FAST-FORWARD option (as in Vay: run 2-4 frames per shown frame in battles,
+    sped-up sound by wrapping the DRC bridge pushes; Lunar needs its OWN battle signature -
+    Vay's was 256 px + cell h-scroll, Lunar battles measured 256 px FULL scroll; and the
+    "end fast-forward on save-state load" hook). See Vay_SegaCD_lessons.txt section 4.
+ 3. REDUCED BATTLES option. NOTE: Lunar EB shows enemies walking in dungeons (no classic
+    random encounters measured yet) -> first measure what triggers battles (touching a
+    walking enemy? world map?) and what "fewer battles" can mean (fewer/slower enemies,
+    longer invincibility after a battle...). Clues: ~/Projects/LunarUnworked/ = "Lunar EB
+    Unworked" 2.0 xdelta (Suppertails66 / Ms. Tea): restores Japanese balance (stats, no
+    MEXP to save), new font, intro desync fix, "load times slightly improved" -> diffing the
+    patched vs original disc files (ASTART.BIN etc.) maps where stats/battle code live.
+    Vay's encounter option came from a 4-byte romhacking.net patch (Vay lessons section 4):
+    search romhacking.net for Lunar EB patches too.
+ 4. PS3 CONTROLLER support (SDL mapping / DualShock 3 on Linux; check what the launcher and
+    the game see; PS4 pad already works).
+ 5. PLAY TEST further (coverage past the Destiny; save backups per area).
+ 6. PLASMA TV settings + test (AppImage -> Warpinator -> plasma PC; logs to PlasmaTVtest/).
+ 7. UPLOAD TO GITHUB (README, LICENSE, release steps like Vay; tested-up-to note).
+
+## Dec 6 00:37 - task 1 DONE (character stutter): party screen-anchored (no steady shift),
+  steady camera v3 (town entrance), Fast disc 4x reads only on frozen loading screens.
+  Tools added: LUNAR_SPRITE_LOG, LUNAR_TIMING_LOG. NEXT: task 2 battle fast-forward.
