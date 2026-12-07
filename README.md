@@ -7,7 +7,8 @@ scrolling**, a set of **Easy on the Eyes** options for modern LCD/OLED screens, 
 for 60 Hz TVs (plasma), **faster disc loading**, **faster battles** and **save states**.
 
 **Two ways to get it:** download the AppImage from Releases, or build it yourself (below).
-Linux x86_64 only; there is no Windows version.
+Linux x86_64. There is no ready-made Windows version, but you can try building one yourself: see
+[Building on Windows (untested)](#building-on-windows-untested).
 
 **Tested up to the town of Takkar** (see [Tested](#tested)); everything after that is
 untested so far.
@@ -106,6 +107,61 @@ bash tools/release/make_appimage.sh
 
 The engine patches in `patches/` are applied in `external/segacdrecomp`'s working tree,
 never committed there. `notes.txt` is the full development diary.
+
+## Building on Windows (untested)
+
+**Nobody has built or played this on Windows yet.** The engine underneath (segacdrecomp)
+supports Windows (Sonic CD ships for it), graphics/sound/controllers go through SDL2, and
+the Lunar code has small Windows shims (`game/lunar_compat.h`). It *should* work, but expect
+to fix things on the way. If you get it running (or stuck), please open an issue with what
+happened - that helps everyone.
+
+**You need**
+- Windows 10/11, 64-bit, and roughly 5 GB of free space.
+- [MSYS2](https://www.msys2.org/) (free). Use its **UCRT64** terminal for every step below.
+  GCC is recommended over Visual Studio: the battle fast-forward sound uses a GCC linker
+  feature (`--wrap`) that Visual Studio does not have.
+- Your own **Sega CD (USA) Model 1 BIOS v1.10** and **Lunar: Eternal Blue (USA)** cue/bin.
+
+**Steps** (in the MSYS2 UCRT64 terminal)
+```sh
+# 1. Tools
+pacman -Syu        # MSYS2 may ask you to close the terminal and run it again
+pacman -S --needed git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-python
+
+# 2. The source (with the engine) and its patches
+git clone --recursive https://github.com/gabbycat4/LunarEternalBlueRecomp-EasyOnTheEyes.git
+cd LunarEternalBlueRecomp-EasyOnTheEyes
+bash tools/lunar_engine_patches.sh
+
+# 3. Your files: copy your BIOS into this folder with exactly this name:
+#      "Sega CD (U) - Model 1 v1.10 (1992).bin"
+#    and convert your disc (use your .cue file's real path; C:\Games is /c/Games here):
+mkdir -p work
+python external/segacdrecomp/tools/segacd/disc_image.py "/c/Games/Lunar Eternal Blue.cue" work/lunar.sgcd
+
+# 4. Recompile the game from your disc and build it (capture plays the game unseen to find
+#    its code; it takes a while)
+python tools/lunar_generate.py capture
+python tools/lunar_generate.py generate
+python tools/lunar_generate.py build
+
+# 5. An empty save memory, then play
+python tools/segacd_blank_bram.py build/native/runtime/lunar.brm
+./build/native/runtime/LunarRecomp.exe --bios "Sega CD (U) - Model 1 v1.10 (1992).bin" --disc work/lunar.sgcd
+```
+Run it from the MSYS2 terminal as above (it finds SDL2 and the other DLLs there). The
+Linux launcher (file pickers, `userdata/` folder) is not used on Windows: settings,
+saves and save states are kept next to the program in `build/native/runtime/`.
+
+**Playing outside MSYS2 / giving it to someone:** copy `LunarRecomp.exe` into a folder together
+with the DLLs it uses from MSYS2 (`ldd build/native/runtime/LunarRecomp.exe | grep ucrt64`
+lists them, e.g. `SDL2.dll`). Never include the BIOS, the disc or `work/`.
+
+**If a step fails:** the generator prints the command that failed; open an issue with that
+output. Likely spots: a Linux-only call in the engine's tools (step 4) or in the game code
+(the compiler names the file and line).
 
 ## Credits
 

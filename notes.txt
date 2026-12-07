@@ -617,3 +617,8 @@ Dec 6 23:25: BUG from the shadow change: text letters with 1-px vertical gaps (W
   only where the pixel above or below has the OPPOSITE opacity (a real checker; letter strokes
   run straight down). s_op = opacity before blending. Backup work/lunar_video.c.before-textfix.
   README: tested up to Takkar, Smooth scaling + shadows in the features.
+Dec 6 23:55: Windows build prep (UNTESTED on Windows): game/lunar_compat.h (mkdir -> _mkdir,
+  clock_gettime -> timespec_get, S_ISREG), save-state folder also after a backslash, CMake --wrap
+  only for non-MSVC (MSVC warning: fast-forward sound needs GCC). README "Building on Windows
+  (untested)": MSYS2 UCRT64 (gcc, cmake, ninja, SDL2, python), same generate steps, DLLs via ldd.
+  Linux syntax unchanged (gcc -fsyntax-only). Backups work/before-windows/.

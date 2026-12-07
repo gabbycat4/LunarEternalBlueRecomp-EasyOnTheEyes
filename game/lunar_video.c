@@ -45,6 +45,7 @@
 #include <string.h>
 #include <time.h>
 #include <limits.h>
+#include "lunar_compat.h"
 
 #define VV_W 320
 #define VV_H 240

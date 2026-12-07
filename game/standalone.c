@@ -1,4 +1,5 @@
 #include <sys/stat.h>
+#include "lunar_compat.h"
 #include <recomp_input.h>
 /* Small original-program consumer for the reusable Sega CD machine.
  * Window/audio delivery never drives emulated clocks. */
@@ -251,7 +252,7 @@ static int dump_file(const char *directory,const char *name,const void *data,siz
 }
 static int dump_state(const char *directory)
 {
-    if(mkdir(directory,0777)!=0&&errno!=EEXIST){fprintf(stderr,"Cannot create dump folder %s\n",directory);return 0;}
+    if(lunar_mkdir(directory,0777)!=0&&errno!=EEXIST){fprintf(stderr,"Cannot create dump folder %s\n",directory);return 0;}
     uint8_t cram_bytes[sizeof machine.vdp.cram];
     uint8_t vsram_bytes[sizeof machine.vdp.vsram];
     for(size_t i=0;i<sizeof machine.vdp.cram/sizeof machine.vdp.cram[0];++i) {

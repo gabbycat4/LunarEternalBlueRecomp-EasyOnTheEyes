@@ -26,6 +26,7 @@
 #include <string.h>
 #include <time.h>
 #include <SDL2/SDL.h>
+#include "lunar_compat.h"
 
 extern uint8_t g_ram[0x10000];
 extern unsigned long g_snd_frame;

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "lunar_compat.h"
 #include <sys/types.h>
 
 enum { MAX_STATE_BYTES = 64 * 1024 * 1024 };
@@ -36,6 +37,10 @@ int lunar_slots_init(const char *backup_path)
     s_ready = 0;
     if (!backup_path) return 0;
     const char *slash = strrchr(backup_path, '/');
+#ifdef _WIN32
+    const char *bs = strrchr(backup_path, '\\');   /* Windows paths use backslashes */
+    if (bs && (!slash || bs > slash)) slash = bs;
+#endif
     int k = slash ? snprintf(s_dir, sizeof s_dir, "%.*s/states", (int)(slash - backup_path), backup_path)
                   : snprintf(s_dir, sizeof s_dir, "states");
     if (k <= 0 || (size_t)k >= sizeof s_dir - 32) return 0;
@@ -101,7 +106,7 @@ LunarSlotResult lunar_slots_save(const SegaCDMachine *m, int slot)
     char path[4200];
     if (!slot_path(slot, path, sizeof path)) return LUNAR_SLOT_FAILED;
     collect(1);                                    /* one write at a time */
-    if (mkdir(s_dir, 0755) != 0 && errno != EEXIST) {
+    if (lunar_mkdir(s_dir, 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "[LUNAR-SLOTS] cannot create %s: %s\n", s_dir, strerror(errno));
         return LUNAR_SLOT_FAILED;
     }
