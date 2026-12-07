@@ -223,3 +223,6 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 ## Dec 6 23:55 - item 8 DONE: https://github.com/gabbycat4/LunarEternalBlueRecomp-EasyOnTheEyes
   release v0.1.0 (AppImage + .sha256). Windows build prep committed (untested; README section).
   Checklist 1-8 complete. NEXT: the user's ~3 brainstorming questions; keep play-testing past Takkar.
+## Dec 7 - Silver Star plan written: ~/Projects/lunarsilverstarrecomp.txt (Phase 0 facts measured,
+  carry-over list, risks, condensed technical lessons from this project). tools/vdp_planes.py
+  added (plane A/B decoder for --dump folders; commit it with the next commit).
