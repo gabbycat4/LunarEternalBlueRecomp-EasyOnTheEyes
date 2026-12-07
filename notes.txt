@@ -612,3 +612,8 @@ Dec 6 23:10: TV mode TESTED. XG270 at 60 Hz (tv3, new build): 0 repeated of 5,35
   1 of 13,549 (picture #112, startup). -> XFCE compositing must be off for fullscreen play.
   Note: TV "work" ~14.5 ms = run_frame incl. its own real-time pacing, so the late hand-over
   budget (> period) rarely engages; harmless, latency only.
+Dec 6 23:25: BUG from the shadow change: text letters with 1-px vertical gaps (W, M, (c)) got
+  half-transparent grey blocks (opaque/transparent ABAB rows). Fix: a see-through run is blended
+  only where the pixel above or below has the OPPOSITE opacity (a real checker; letter strokes
+  run straight down). s_op = opacity before blending. Backup work/lunar_video.c.before-textfix.
+  README: tested up to Takkar, Smooth scaling + shadows in the features.

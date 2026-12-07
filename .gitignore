@@ -14,3 +14,8 @@ states/
 userdata/
 __pycache__/
 _to_delete/
+# test videos/screenshots and personal notes in the project folder
+*.mp4
+/*.png
+/PlaycodesandSavecodes
+old-appimages/

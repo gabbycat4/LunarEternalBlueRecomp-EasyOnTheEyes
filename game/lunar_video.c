@@ -564,6 +564,7 @@ static int s_dither = -1;
 static int s_holes = -1;
 static unsigned long long s_dither_px, s_dither_frames, s_hole_px;
 static uint8_t s_dm[LH][LW];
+static uint8_t s_op[LH][LW];                  /* opacity before blending (see-through checker test) */
 
 static void alt_runs(const uint32_t *r, int W, uint8_t *m, int skip_clear)
 {
@@ -579,7 +580,11 @@ static void alt_runs(const uint32_t *r, int W, uint8_t *m, int skip_clear)
 }
 static void blend_layer(uint32_t *px, int W, int H, int stride, int skip_clear)
 {
-    for (int y = 0; y < H; ++y) alt_runs(px + (size_t)y * stride, W, s_dm[y], skip_clear);
+    for (int y = 0; y < H; ++y) {
+        alt_runs(px + (size_t)y * stride, W, s_dm[y], skip_clear);
+        const uint32_t *r = px + (size_t)y * stride;
+        for (int x = 0; x < W; ++x) s_op[y][x] = r[x] != 0;
+    }
     for (int y = 0; y < H; ++y) {
         uint32_t *r = px + (size_t)y * stride;
         for (int x = 0; x + 3 < W;) {
@@ -591,8 +596,15 @@ static void blend_layer(uint32_t *px, int W, int H, int stride, int skip_clear)
                 int hole = !A || !B;                          /* see-through checker: half-transparent */
                 uint32_t avg = hole ? (((A ? A : B) & 0x00FFFFFFu) | 0x80000000u)
                                     : (((A & 0xFEFEFEFEu) >> 1) + ((B & 0xFEFEFEFEu) >> 1) + (A & B & 0x01010101u)) | 0xFF000000u;
-                for (int i = x; i <= e; ++i)
-                    if (s_dm[y][i] && ((y > 0 && s_dm[y - 1][i]) || (y + 1 < H && s_dm[y + 1][i]))) { r[i] = avg; ++s_dither_px; s_hole_px += hole; }
+                for (int i = x; i <= e; ++i) {
+                    if (!(s_dm[y][i] && ((y > 0 && s_dm[y - 1][i]) || (y + 1 < H && s_dm[y + 1][i])))) continue;
+                    /* Dec 6 (user: W, M, (c) in text got grey blocks): a see-through run must be a real
+                     * CHECKER - the pixel above or below has the opposite opacity. Letter strokes with
+                     * 1-px gaps run straight down (same opacity above/below) and stay as they are. */
+                    if (hole && !((y > 0 && s_dm[y - 1][i] && s_op[y - 1][i] != s_op[y][i]) ||
+                                  (y + 1 < H && s_dm[y + 1][i] && s_op[y + 1][i] != s_op[y][i]))) continue;
+                    r[i] = avg; ++s_dither_px; s_hole_px += hole;
+                }
                 x = e + 1;
             } else ++x;
         }

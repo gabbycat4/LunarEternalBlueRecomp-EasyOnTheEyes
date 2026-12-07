@@ -215,3 +215,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   Fixed on the way: TV mode builds layers with High refresh off; plain pictures VSync-locked on
   240 Hz displays. NOT COMMITTED YET (game/presentation.c). README: add the compositor tip.
   NEXT: item 8 GitHub (README features, repo, release v0.1.0 AppImage + .sha256).
+## Dec 6 23:35 - text fix (W/M/(c) grey blocks from the shadow blend: real checkers only) built in
+  code, not tested. README: tested up to Takkar, Smooth scaling/shadows, clone URL. .gitignore: mp4,
+  root png, PlaycodesandSavecodes, old-appimages/. GitHub: repo gabbycat4/LunarEternalBlueRecomp-EasyOnTheEyes
+  via gh repo create, release v0.1.0 via gh release create (commands given to the user).
+  AFTER: user has ~3 brainstorming questions.

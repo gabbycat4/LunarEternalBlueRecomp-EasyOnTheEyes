@@ -9,6 +9,9 @@ for 60 Hz TVs (plasma), **faster disc loading**, **faster battles** and **save s
 **Two ways to get it:** download the AppImage from Releases, or build it yourself (below).
 Linux x86_64 only; there is no Windows version.
 
+**Tested up to the town of Takkar** (see [Tested](#tested)); everything after that is
+untested so far.
+
 **Bring your own game:** you need your own **Lunar: Eternal Blue (USA)** disc rip (cue/bin)
 and your own **Sega CD (USA) Model 1 BIOS v1.10**. Nothing from the game or the BIOS is
 included.
@@ -21,7 +24,8 @@ included.
 | **Steady camera** | The original camera stops for a frame now and then while you walk (when it loads more map), which looks like a stutter on a sharp screen. The picture glides through those stops at an even speed. |
 | **Gentle start** | When you start walking the screen speeds up over a sixth of a second instead of jumping to full speed, so your eyes can lock on before busy floors start to slide. |
 | **Soften busy floors** | Off, Light (default), Medium or Strong. Tiny high-contrast dots on floors (cobblestones, caves, sand) are softened a little, the way a CRT blended them. Floors and backgrounds only: characters and text stay sharp. |
-| **Smooth fine patterns** | Fine checker patterns are shown as their average colour so they don't flash while scrolling. |
+| **Smooth fine patterns** | Fine checker patterns (shading, and the see-through checker shadows of houses) are shown as their average colour so they don't flash while scrolling, like a CRT blended them. |
+| **Smooth scaling** | On by default. The map is drawn at a whole-number size and then smoothly stretched to fill the screen, so fine lines (bricks, roof tiles) keep the same thickness while the map moves instead of rippling. Slightly softer edges; not used with Pixel-perfect size. |
 | **Smooth character motion** | People and objects glide with the map between pictures, and your party moves together with the ground when you start, stop or turn. |
 | **Pixel-perfect size** | Every game pixel gets the same whole number of screen pixels (black borders where the screen isn't a multiple). |
 | **Screen: Monitor / TV** | TV 60 Hz for a 60 Hz TV such as a plasma: exactly one picture per refresh, the TV paces the game, sharp whole-number size (or "fill" to fill the screen). |
@@ -78,8 +82,10 @@ refresh gets exactly one picture.
 
 ## Tested
 
-Played natively from boot through the opening, Lucia's tower, the Destiny and into the
-forest after it, with many battles at every battle speed. This is a strict recompiler: if
+Played natively from boot through the opening, Lucia's tower, the Destiny, the forest after
+it and the world map up to the **town of Takkar**, with many battles at every battle speed,
+on a 240 Hz monitor and on a 60 Hz plasma TV (TV mode). **Everything after Takkar is
+untested.** This is a strict recompiler: if
 the game reaches code that wasn't recompiled, it stops with a message instead of guessing.
 If that happens, please open an issue with the last lines of `userdata/logs/Lunar.log`
 (and keep your save).
@@ -87,8 +93,8 @@ If that happens, please open an issue with the last lines of `userdata/logs/Luna
 ## Building from source
 
 ```sh
-git clone --recursive <this repository>
-cd LunarEternalBlueRecomp
+git clone --recursive https://github.com/gabbycat4/LunarEternalBlueRecomp-EasyOnTheEyes.git
+cd LunarEternalBlueRecomp-EasyOnTheEyes
 bash tools/lunar_engine_patches.sh      # engine patches (save states, word RAM, probe, fast disc)
 # your BIOS as "Sega CD (U) - Model 1 v1.10 (1992).bin" and your disc as work/lunar.sgcd
 # (external/segacdrecomp/tools/segacd/disc_image.py your.cue work/lunar.sgcd)
