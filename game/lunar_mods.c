@@ -97,6 +97,7 @@ void lunar_mods_report(void)
  * but only on a frame where the party stands on an even pixel (x $2E6C7, y $2E6C9), so it
  * still lands exactly on the map's grid. Letting go puts 1 back (any pixel is fine at 1).
  * If the copies stop saying "world map" (a town loads) the game owns the value again. */
+static uint8_t s_dash_state;                  /* $2E41F when the dash started */
 void lunar_mods_set_dash(int on) { s_dash_on = on != 0; }
 static const unsigned dash_word[4] = { 0x29F23u, 0x29F25u, 0x29F27u, 0x29F29u };
 static void dash_set(uint8_t *prg, uint8_t *word, uint8_t v)
@@ -109,7 +110,7 @@ void lunar_mods_dash_frame(uint8_t *prg, unsigned prg_bytes, uint8_t *word, unsi
     if (!prg || !word || prg_bytes < 0x2E800u || word_bytes < 0x29F30u) return;
     if (s_dashing) {
         /* $2E41F drops to 0 while a map loads: the new map's speeds are the game's */
-        if (prg[0x2E41F] != 4) { s_dashing = 0; return; }
+        if (prg[0x2E41F] != s_dash_state) { s_dashing = 0; return; }   /* a map load / another map */
         if (!held || !s_dash_on || in_battle) {
             if (prg[0x2E41E] == 2) dash_set(prg, word, 1);
             s_dashing = 0;
@@ -118,9 +119,22 @@ void lunar_mods_dash_frame(uint8_t *prg, unsigned prg_bytes, uint8_t *word, unsi
         ++s_dash_frames;
         return;
     }
-    int world = prg[0x2E41E] == 1 && word[0x29F23] == 1 && word[0x29F25] == 1 && prg[0x2E41F] == 4;
+    /* Dec 6 (dash3): $2E41F = 4 on the first world map area, 5 past Takkar; 0 while a map loads.
+     * Any loaded map counts; the dash ends when the value changes. */
+    int world = prg[0x2E41E] == 1 && word[0x29F23] == 1 && word[0x29F25] == 1 && prg[0x2E41F] != 0;
+    /* Dec 6 diagnosis (user: dash stopped working on the world map after Takkar): while B is
+     * held and no dash starts, log the values the test looks at whenever they change (max 30). */
+    if (held && s_dash_on && !in_battle && !world) {
+        static unsigned last = 0xFFFFFFFFu, lines;
+        unsigned key = (unsigned)prg[0x2E41E] | (unsigned)prg[0x2E41F] << 8 | (unsigned)word[0x29F23] << 16 | (unsigned)word[0x29F25] << 24;
+        if (key != last && lines < 30) {
+            last = key; ++lines;
+            fprintf(stderr, "[LUNAR-MODS] dash not started: speed $2E41E=%u $2E41F=%u, Word RAM copies %u %u %u %u, x %u y %u\n",
+                    prg[0x2E41E], prg[0x2E41F], word[0x29F23], word[0x29F25], word[0x29F27], word[0x29F29], prg[0x2E6C7], prg[0x2E6C9]);
+        }
+    }
     if (held && s_dash_on && world && !in_battle && !(prg[0x2E6C7] & 1) && !(prg[0x2E6C9] & 1)) {
-        dash_set(prg, word, 2); s_dashing = 1; ++s_dash_starts;
+        dash_set(prg, word, 2); s_dashing = 1; s_dash_state = prg[0x2E41F]; ++s_dash_starts;
         if (s_dash_starts <= 3) fprintf(stderr, "[LUNAR-MODS] world map dash: on (B held)\n");
     }
 }

@@ -202,3 +202,6 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   New: shadow blend (LUNAR_SHADOW_BLEND), F1 Video "Smooth scaling" (LUNAR_SHARP_SCALE).
   Test: cmake --build build/native, Takkar walk/stop/start, A/B Smooth scaling in F1.
   NEXT after that: opening story text shaking at 240 Hz (Openstorytextshakingat240fpsnot60fps.mp4).
+## Dec 6 21:15 - user: Takkar flash FIXED. Built in code, NOT tested: world map dash past Takkar
+  ($2E41F 5), story crawl shake (true plane motion). See notes.txt "Dec 6 21:10".
+  Test: cmake --build build/native; New Game story at 240; world map hold Cross past Takkar. Then commit.

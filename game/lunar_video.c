@@ -823,6 +823,49 @@ static void steady_axis(VVSteady *a, int d)
     }
 }
 
+/* TRUE PLANE MOTION (Dec 6, story1.mot: the opening story crawl). The text plane scrolls up
+ * 1 px every 5 frames; every 8 px the game moves the text one tile row up in the name table
+ * and sets the scroll back by 7 ("1000010000...7"). On screen the text just moves 1 px, but the
+ * scroll says -7, so the in-between pictures slid the text 7 px the wrong way and snapped back
+ * = the shake (fine at 60 Hz: no in-betweens). When a plane's scroll jumps by >= 4 px, the
+ * offset whose previous-frame plane bytes match this frame best is taken instead (searched
+ * within the margin), if it is clearly better. LUNAR_TRUE_MOTION=0 = off. */
+static int s_true_motion = -1;
+static unsigned long long s_motion_fixed;
+static long plane_mismatch(const uint8_t (*now)[VV_W], const uint8_t (*prev)[VV_W], int W, int H, int dx, int dy, long stop)
+{
+    long bad = 0;
+    for (int y = 0; y < H; y += 2) {
+        int ys = y + dy; if (ys < 0 || ys >= H) continue;
+        for (int x = 0; x < W; x += 2) {
+            int xs = x + dx; if (xs < 0 || xs >= W) continue;
+            uint8_t a = now[y][x], b = prev[ys][xs];
+            if (((a & 64u) || (b & 64u)) && a != b) { if (++bad > stop) return bad; }
+        }
+    }
+    return bad;
+}
+static void true_plane_motion(const uint8_t (*now)[VV_W], const uint8_t (*prev)[VV_W], int W, int H, int *dx, int *dy)
+{
+    if (s_true_motion < 0) { const char *e = getenv("LUNAR_TRUE_MOTION"); s_true_motion = !(e && *e == '0'); }
+    if (!s_true_motion || (abs(*dx) < 4 && abs(*dy) < 4)) return;
+    long cur = plane_mismatch(now, prev, W, H, *dx, *dy, 1L << 30), best = cur;
+    int bx = *dx, by = *dy;
+    int xr = abs(*dx) >= 4 ? VM / 2 : 0;
+    for (int cy = -VM / 2; cy <= VM / 2; ++cy)
+        for (int cx = -xr; cx <= xr; ++cx) {
+            int tx = xr ? cx : *dx;
+            if (tx == *dx && cy == *dy) continue;
+            long m = plane_mismatch(now, prev, W, H, tx, cy, best);
+            if (m < best || (m == best && abs(tx) + abs(cy) < abs(bx) + abs(by))) { best = m; bx = tx; by = cy; }
+        }
+    if ((bx != *dx || by != *dy) && best * 4 < cur) {
+        if (s_motion_fixed < 5)
+            fprintf(stderr, "[LUNAR-VIDEO] plane scroll jump %d,%d shown as %d,%d (picture match %ld vs %ld)\n", *dx, *dy, bx, by, best, cur);
+        ++s_motion_fixed; *dx = bx; *dy = by;
+    }
+}
+
 /* Per frame: returns the extra CSV columns. */
 static int s_vram_mid;                         /* this frame: VRAM written while it was drawn */
 static unsigned long long s_l_vram_accept;
@@ -847,6 +890,12 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
         else { s_pbx += D; s_pby += Dy; s_pax += DA; s_pay += DAy; }
         if (capture_rows(v, W, H, &s_rows)) {
             int have_prev = 0;
+            if (!cut && s_prev_ok) {                        /* a scroll jump that is not real motion */
+                int oA = DA, oAy = DAy, oB = D, oBy = Dy;
+                true_plane_motion((const uint8_t (*)[VV_W])s_rows.a, (const uint8_t (*)[VV_W])s_pa, W, H, &DA, &DAy);
+                true_plane_motion((const uint8_t (*)[VV_W])s_rows.b, (const uint8_t (*)[VV_W])s_pb, W, H, &D, &Dy);
+                s_pax += DA - oA; s_pay += DAy - oAy; s_pbx += D - oB; s_pby += Dy - oBy;
+            }
             if (D || Dy || DA || DAy) {                     /* scroll back to the previous camera */
                 static GVDP p;
                 p = *v;
@@ -1115,6 +1164,8 @@ void lunar_video_close(void)
         if (s_dither_frames)
             fprintf(stderr, "[LUNAR-VIDEO] dither blending: %llu px per layered frame, of them see-through %llu (avg over %llu frames)\n",
                     s_dither_px / s_dither_frames, s_hole_px / s_dither_frames, s_dither_frames);
+        if (s_motion_fixed)
+            fprintf(stderr, "[LUNAR-VIDEO] plane scroll jumps shown as the picture's real motion: %llu\n", s_motion_fixed);
         if (s_g_frames)
             fprintf(stderr, "[LUNAR-VIDEO] sprite glide: %llu frames, %llu fell back to still sprites, "
                     "%llu sprites moved on their own, %llu unmatched\n", s_g_frames, s_g_fail, s_g_moving_spr, s_g_unmatched);

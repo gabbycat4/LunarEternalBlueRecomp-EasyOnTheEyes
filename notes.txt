@@ -587,3 +587,15 @@ takkar1 (LUNAR_VIDEO_CHECK, user walk/stop/start in Takkar): 0 fallback frames w
      Off with Pixel-perfect size / integer scale. Log "[LUNAR-PRESENT] smooth scaling: ...".
   Soften still plane B only (plane A may hold text boxes - not measured).
   Backups work/*.before-shadow. Syntax clean (gcc -fsyntax-only), NOT built/run yet.
+
+## Dec 6 21:10: world map dash past Takkar + opening story text shake
+dash3.txt (new "dash not started" log): past Takkar the world map has $2E41F = 5 (first area 4;
+  0 while a map loads). Dash now accepts any non-zero value and ends when it changes.
+  Diagnostic line kept (max 30, only while B is held and no dash starts). Backup work/lunar_mods.c.before-dashdiag.
+story1.mot/csv (New Game story crawl, 256 px): plane B (stars) still; plane A (text) v-scroll
+  +1 every 5 frames, and every 8 px -7 ("1000010000...7") while the game moves the text one
+  tile row up in the name table. Real motion = 1 px; the layers glided -7 then snapped = shake.
+  Fix: true_plane_motion() - when a plane's scroll jumps >= 4 px, search offsets within VM/2
+  for the best previous-frame plane-byte match; take it if 4x better. History offsets adjusted.
+  LUNAR_TRUE_MOTION=0 = off; log "[LUNAR-VIDEO] plane scroll jump a,b shown as c,d" (first 5)
+  + exit count. Backup work/lunar_video.c.before-crawl. Syntax clean, NOT run yet.
