@@ -220,3 +220,6 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   root png, PlaycodesandSavecodes, old-appimages/. GitHub: repo gabbycat4/LunarEternalBlueRecomp-EasyOnTheEyes
   via gh repo create, release v0.1.0 via gh release create (commands given to the user).
   AFTER: user has ~3 brainstorming questions.
+## Dec 6 23:55 - item 8 DONE: https://github.com/gabbycat4/LunarEternalBlueRecomp-EasyOnTheEyes
+  release v0.1.0 (AppImage + .sha256). Windows build prep committed (untested; README section).
+  Checklist 1-8 complete. NEXT: the user's ~3 brainstorming questions; keep play-testing past Takkar.
