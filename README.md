@@ -60,6 +60,12 @@ The Screen choice takes effect the next time you start the game. A plasma TV dra
 picture with its own short light pulses, so it gains nothing from 240 Hz; what it needs is
 exactly one new picture on every refresh, which TV mode gives it.
 
+**Small hitches every few seconds on a TV?** Turn off your desktop's compositor while you
+play (XFCE: Settings > Window Manager Tweaks > Compositor > untick "Enable display
+compositing"). Tested on a plasma: 37 repeated pictures in 3 minutes with it on, 1 (at
+start-up) in nearly 4 minutes with it off. The display must also really run at 60 Hz: set
+it in the desktop's display settings, not only in the TV's or monitor's own menu.
+
 ## How the 240 Hz works
 
 The Sega CD draws 60 pictures a second. After each game frame the video chip's state is

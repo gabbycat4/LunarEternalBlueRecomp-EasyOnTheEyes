@@ -673,7 +673,7 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
     p->high_refresh = p->settings.high_refresh;
-    lunar_video_set_options(p->settings.high_refresh, p->settings.dither_blend, p->settings.sprite_glide);
+    lunar_video_set_options(p->settings.high_refresh || p->tv, p->settings.dither_blend, p->settings.sprite_glide);   /* Dec 6: TV mode needs the layers even with High refresh off */
     lunar_mods_set_calm_dash(p->settings.calm_dash);
     lunar_mods_set_encounters(p->settings.encounters);
     lunar_mods_set_dash(p->settings.world_dash);
@@ -1479,7 +1479,10 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
             return 1;
         }
     }
-    double repeat_rate = (presentation->running && presentation->high_refresh && !ui_open && !presentation->fast)
+    /* Dec 6 (tv1: High refresh off on a 240 Hz display = timer pacing, a beat stutter every ~10-16 s):
+     * whenever the display is a whole multiple of the game's rate, plain pictures are locked to it
+     * too (repeated n times with VSync), High refresh on or off. */
+    double repeat_rate = (presentation->running && !ui_open && !presentation->fast)
                          ? display_rate(presentation) : 0.0;
     int rvn = repeat_rate >= 70.0 ? vlock_n(presentation, repeat_rate) : 0;
     if (rvn) {                       /* same picture on each of the n refreshes, display as the clock */

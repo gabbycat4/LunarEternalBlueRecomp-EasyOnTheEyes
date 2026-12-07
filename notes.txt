@@ -599,3 +599,16 @@ story1.mot/csv (New Game story crawl, 256 px): plane B (stars) still; plane A (t
   for the best previous-frame plane-byte match; take it if 4x better. History offsets adjusted.
   LUNAR_TRUE_MOTION=0 = off; log "[LUNAR-VIDEO] plane scroll jump a,b shown as c,d" (first 5)
   + exit count. Backup work/lunar_video.c.before-crawl. Syntax clean, NOT run yet.
+
+## Dec 6 22:05: TV / plasma first try - stutter
+tv1.txt (dry run): the XG270 still reported 240 Hz -> TV mode "WAITING"; High refresh was OFF in
+  the settings -> no layers, plain pictures paced by the timer without VSync on a 240 Hz display
+  = beat stutter every ~10-16 s. Fixes: (1) plain pictures use the VSync repeat path whenever the
+  display is a whole multiple (High refresh on or off); (2) TV mode builds layers even with High
+  refresh off (lunar_video_set_options(high_refresh || tv)). Backup work/presentation.c.before-tvfix.
+  Plasma log (userdata/Lunar.log) not seen yet.
+Dec 6 23:10: TV mode TESTED. XG270 at 60 Hz (tv3, new build): 0 repeated of 5,354. Plasma (CachyOS
+  XFCE, AppImage): compositor ON 37 repeated / 53 missed in 10,256; compositor OFF (plasma2.csv)
+  1 of 13,549 (picture #112, startup). -> XFCE compositing must be off for fullscreen play.
+  Note: TV "work" ~14.5 ms = run_frame incl. its own real-time pacing, so the late hand-over
+  budget (> period) rarely engages; harmless, latency only.
