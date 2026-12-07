@@ -569,3 +569,21 @@ User replays with LUNAR_FAST_DISC=1 (fast seek only). Meanwhile backpressure mad
   cdc.c counts a transfer only if >= 2048 bytes (whole sector), so header peeks can't
   release the next sector. Patch regenerated. NOT yet proven - test level 2 through the
   forest from work/bram/forest-before-*.brm (several times).
+
+## Dec 6 evening: Takkar "flash/blur when stopping and starting" (HANDOFF item 6)
+takkar1 (LUNAR_VIDEO_CHECK, user walk/stop/start in Takkar): 0 fallback frames while walking
+  (all 671 check failures = startup/loading; glide fell back 27 of 4,747) -> NOT the plain-picture
+  fallback. Dump takkar1/state decoded (~/scratch: planes.py): roofs/bricks and the house
+  shadows are PLANE A (31% of the screen), floor plane B. Causes:
+  1. Shadows = checker of shadow pixels + TRANSPARENT holes on plane A. blend_layer skipped
+     runs with a transparent pixel (skip_clear) -> raw checker crawled ("Sonic waterfall").
+     Fix: such a run = shadow colour at 50% alpha over the whole run (CRT average), all
+     alpha layers (A0/A2/B2/sprites). LUNAR_SHADOW_BLEND=0 = old. Exit log: "of them see-through N".
+     soften_layer keeps alpha now.
+  2. Bricks/roof lines ripple: 4.82x nearest -> each game px 4 or 5 screen px by position;
+     slow glides (gentle start / ease-out) make it a visible wave. Fix: "Smooth scaling"
+     (F1 Video, default ON, settings sharp_scale=, LUNAR_SHARP_SCALE=0/1): draw_layers renders
+     into a target of k = floor(scale) (4x), then linear stretch to the window (1.2x).
+     Off with Pixel-perfect size / integer scale. Log "[LUNAR-PRESENT] smooth scaling: ...".
+  Soften still plane B only (plane A may hold text boxes - not measured).
+  Backups work/*.before-shadow. Syntax clean (gcc -fsyntax-only), NOT built/run yet.

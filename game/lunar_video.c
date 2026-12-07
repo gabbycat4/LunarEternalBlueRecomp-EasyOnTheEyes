@@ -555,14 +555,21 @@ static unsigned long long check_groups(const VVFrame *f)
  * blur showed it; still and moving pictures get the same flat shade. Applied to
  * the moving layers (map, sprites) after the exactness check. LUNAR_DITHER_BLEND=0 = off. */
 static int s_dither = -1;
-static unsigned long long s_dither_px, s_dither_frames;
+/* SEE-THROUGH CHECKERS (Dec 6, Takkar: user "like the Sonic waterfall - fine on a CRT, not on an
+ * LED"). The house shadows are plane A checkers of shadow pixels and TRANSPARENT holes (plane B
+ * shows through). The ABAB blend above skipped any run with a transparent pixel, so they stayed
+ * a raw checker and crawled/flashed when the map moved. Now such a run becomes the shadow colour
+ * at 50% alpha over the whole run (holes included): the layer below shows through half, which is
+ * the average a CRT gave. Planes A/B high + sprites. LUNAR_SHADOW_BLEND=0 = old behaviour. */
+static int s_holes = -1;
+static unsigned long long s_dither_px, s_dither_frames, s_hole_px;
 static uint8_t s_dm[LH][LW];
 
 static void alt_runs(const uint32_t *r, int W, uint8_t *m, int skip_clear)
 {
     memset(m, 0, (size_t)W);
     for (int x = 0; x + 3 < W;) {
-        if (r[x] != r[x + 1] && r[x] == r[x + 2] && r[x + 1] == r[x + 3] && (!skip_clear || (r[x] && r[x + 1]))) {
+        if (r[x] != r[x + 1] && r[x] == r[x + 2] && r[x + 1] == r[x + 3] && (!skip_clear || (r[x] && r[x + 1]) || s_holes)) {
             int e = x + 3;
             while (e + 1 < W && r[e + 1] == r[e - 1]) e++;
             memset(m + x, 1, (size_t)(e - x + 1));
@@ -581,9 +588,11 @@ static void blend_layer(uint32_t *px, int W, int H, int stride, int skip_clear)
                 int e = x + 3;
                 while (e + 1 < W && r[e + 1] == r[e - 1]) e++;
                 uint32_t A = r[x], B = r[x + 1];
-                uint32_t avg = (((A & 0xFEFEFEFEu) >> 1) + ((B & 0xFEFEFEFEu) >> 1) + (A & B & 0x01010101u)) | 0xFF000000u;
+                int hole = !A || !B;                          /* see-through checker: half-transparent */
+                uint32_t avg = hole ? (((A ? A : B) & 0x00FFFFFFu) | 0x80000000u)
+                                    : (((A & 0xFEFEFEFEu) >> 1) + ((B & 0xFEFEFEFEu) >> 1) + (A & B & 0x01010101u)) | 0xFF000000u;
                 for (int i = x; i <= e; ++i)
-                    if (s_dm[y][i] && ((y > 0 && s_dm[y - 1][i]) || (y + 1 < H && s_dm[y + 1][i]))) { r[i] = avg; ++s_dither_px; }
+                    if (s_dm[y][i] && ((y > 0 && s_dm[y - 1][i]) || (y + 1 < H && s_dm[y + 1][i]))) { r[i] = avg; ++s_dither_px; s_hole_px += hole; }
                 x = e + 1;
             } else ++x;
         }
@@ -595,6 +604,11 @@ static void blend_layers(int W, int H)
         const char *e = getenv("LUNAR_DITHER_BLEND");
         s_dither = !(e && *e == '0');
         fprintf(stderr, "[LUNAR-VIDEO] dither blending %s\n", s_dither ? "on" : "off (LUNAR_DITHER_BLEND=0)");
+    }
+    if (s_holes < 0) {
+        const char *e = getenv("LUNAR_SHADOW_BLEND");
+        s_holes = !(e && *e == '0');
+        fprintf(stderr, "[LUNAR-VIDEO] see-through checkers (shadows) %s\n", s_holes ? "half-transparent" : "left as they are (LUNAR_SHADOW_BLEND=0)");
     }
     if (!s_dither) return;
     blend_layer(s_B0, W + 2 * VM, H + 2 * VM, LW, 0);
@@ -643,7 +657,7 @@ static void soften_layer(uint32_t *px, int W, int H, int stride, int alpha_layer
             cr = (cr * (256u - a) + (sr / 4u) * a + 128u) >> 8;
             cg = (cg * (256u - a) + (sg / 4u) * a + 128u) >> 8;
             cb = (cb * (256u - a) + (sb / 4u) * a + 128u) >> 8;
-            o[x] = 0xFF000000u | cr << 16 | cg << 8 | cb;
+            o[x] = (c & 0xFF000000u) | cr << 16 | cg << 8 | cb;   /* keep alpha (half-transparent shadows) */
         }
     }
 }
@@ -1099,8 +1113,8 @@ void lunar_video_close(void)
                 s_l_ok, s_l_frames, s_l_vram_accept);
     if (!s_csv) {
         if (s_dither_frames)
-            fprintf(stderr, "[LUNAR-VIDEO] dither blending: %llu px per layered frame (avg over %llu frames)\n",
-                    s_dither_px / s_dither_frames, s_dither_frames);
+            fprintf(stderr, "[LUNAR-VIDEO] dither blending: %llu px per layered frame, of them see-through %llu (avg over %llu frames)\n",
+                    s_dither_px / s_dither_frames, s_hole_px / s_dither_frames, s_dither_frames);
         if (s_g_frames)
             fprintf(stderr, "[LUNAR-VIDEO] sprite glide: %llu frames, %llu fell back to still sprites, "
                     "%llu sprites moved on their own, %llu unmatched\n", s_g_frames, s_g_fail, s_g_moving_spr, s_g_unmatched);

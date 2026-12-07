@@ -65,6 +65,8 @@ struct SegaCDPresentation {
     SDL_Texture *lay_tex[LUNAR_LAYER_SLOTS];
     int lay_tw[LUNAR_LAYER_SLOTS], lay_th[LUNAR_LAYER_SLOTS];
     uint64_t lay_ver[LUNAR_LAYER_SLOTS];
+    SDL_Texture *sharp_tex;                   /* Smooth scaling: whole-number-size picture, stretched linearly */
+    int sharp_w, sharp_h, sharp_k, sharp_said;
     uint64_t hr_return_at;                    /* when the layered path last returned to the game */
     unsigned long long hr_pictures, hr_frames, hr_dropped, hr_late, hr_fallback, hr_repeats;
     double hr_late_max_ms, hr_step_max_ms, hr_step_sum_ms, hr_rate;
@@ -305,6 +307,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->gentle_start = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "frame_chart") == 0)
         settings->frame_chart = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "sharp_scale") == 0)
+        settings->sharp_scale = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "world_dash") == 0)
         settings->world_dash = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "screen") == 0)
@@ -364,7 +368,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -391,7 +395,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.gentle_start,
                               presentation->settings.fast_disc,
                               presentation->settings.screen,
-                              presentation->settings.world_dash);
+                              presentation->settings.world_dash,
+                              presentation->settings.sharp_scale);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -627,6 +632,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.pixel_perfect", "Video", "Pixel-perfect size",
      "Every game pixel gets the same whole number of screen pixels (black borders where the screen is not a multiple). Fine patterns no longer crawl while the map moves; the picture can be smaller.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.sharp_scale", "Video", "Smooth scaling",
+     "Map screens are drawn at a whole-number size and then smoothly stretched to fill the screen, so fine lines (bricks, roof tiles, floors) keep the same thickness while the map moves instead of rippling - a bit like a CRT. Edges are slightly softer. Off = sharp pixels of uneven size. Not used with Pixel-perfect size; high refresh rate only.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.soften", "Easy on the Eyes", "Soften busy floors",
      "Tiny high-contrast dots on floors (cobblestones, caves, sand) are softened a little so they don't flash when you start walking, the way a CRT blended them. Light 35%, Medium 50%, Strong 60%. Floors and backgrounds only; characters stay sharp.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_soften_names, 4, NULL},
@@ -660,6 +668,7 @@ static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item
     if (!strcmp(item->key, "lunar.fast_disc")) return &p->settings.fast_disc;
     if (!strcmp(item->key, "lunar.screen")) return &p->settings.screen;
     if (!strcmp(item->key, "lunar.world_dash")) return &p->settings.world_dash;
+    if (!strcmp(item->key, "lunar.sharp_scale")) return &p->settings.sharp_scale;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -805,6 +814,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     presentation->settings.pixel_perfect = 0;
     presentation->settings.soften = 1;          /* Light */
     presentation->settings.world_dash = 1;      /* Dec 6: user asked for it */
+    presentation->settings.sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */
     if (!presentation->settings_path) {
         free(presentation->timing);
         free(presentation);
@@ -834,6 +844,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     { const char *e = getenv("LUNAR_ENCOUNTERS"); if (e && *e) presentation->settings.encounters = clamp_value(atoi(e), 0, 3); }
     { const char *e = getenv("LUNAR_SOFTEN"); if (e && *e) presentation->settings.soften = clamp_value(atoi(e), 0, 3); }
     lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
+    lunar_env_override(&presentation->settings.sharp_scale, "LUNAR_SHARP_SCALE");
     presentation->tv = presentation->settings.screen;
     { const char *e = getenv("LUNAR_SCREEN");      /* wins over the menu: monitor | tv | tvfill */
       if (e && *e) presentation->tv = !strcmp(e, "tv") || !strcmp(e, "1") ? 1 : !strcmp(e, "tvfill") || !strcmp(e, "2") ? 2 : 0;
@@ -938,6 +949,7 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
         if (presentation->tv_csv) fclose(presentation->tv_csv);
     }
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
+    if (presentation->sharp_tex) SDL_DestroyTexture(presentation->sharp_tex);
     segacd_presentation_ui_destroy(presentation->ui);
     genesis_hd_gpu_destroy(presentation->hd_gpu);
     if (presentation->texture) SDL_DestroyTexture(presentation->texture);
@@ -963,6 +975,7 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
         genesis_hd_gpu_destroy(presentation->hd_gpu);presentation->hd_gpu=NULL;presentation->hd_checked=0;
         for(int i=0;i<LUNAR_LAYER_SLOTS;++i){if(presentation->lay_tex[i])SDL_DestroyTexture(presentation->lay_tex[i]);
             presentation->lay_tex[i]=NULL;presentation->lay_ver[i]=0;}
+        if(presentation->sharp_tex){SDL_DestroyTexture(presentation->sharp_tex);presentation->sharp_tex=NULL;}
     }
     was_open = segacd_presentation_ui_is_open(presentation->ui);
     was_draining = presentation->block_until_release;
@@ -1172,19 +1185,62 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
             p->lay_ver[s] = L[i].version;
         }
     }
-    SDL_RenderSetLogicalSize(p->renderer, width, height);
+    /* SMOOTH SCALING (Dec 6, Takkar bricks/roofs): at 4.82x with sharp pixels each game pixel is
+     * 4 or 5 screen pixels depending on where it lands, so while the map glides (slowly at a walk's
+     * start and end) rows of bricks swap between 4 and 5 px = ripples. Here the layers are drawn
+     * into a picture of a whole-number size k (each game pixel exactly k x k, positions still in
+     * 1/k px steps), which is then stretched to the window with linear filtering (only the last
+     * 4.82/4 = 1.2x is smooth). LUNAR_SHARP_SCALE=0 / F1 Video "Smooth scaling" Off = the old way. */
+    int ow = 0, oh = 0, k = 0, sharp = 0;
+    if (p->settings.sharp_scale && !SDL_RenderGetIntegerScale(p->renderer) && SDL_RenderTargetSupported(p->renderer) &&
+        SDL_GetRendererOutputSize(p->renderer, &ow, &oh) == 0 && width > 0 && height > 0) {
+        double sx = (double)ow / width, sy = (double)oh / height, sc = sx < sy ? sx : sy;
+        k = (int)sc;
+        if (k > 8) k = 8;
+        sharp = k >= 2 && sc - k > 0.02;
+    }
+    if (sharp && (!p->sharp_tex || p->sharp_w != width * k || p->sharp_h != height * k)) {
+        if (p->sharp_tex) SDL_DestroyTexture(p->sharp_tex);
+        p->sharp_tex = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, width * k, height * k);
+        if (p->sharp_tex) {
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+            SDL_SetTextureScaleMode(p->sharp_tex, SDL_ScaleModeLinear);
+#endif
+            SDL_SetTextureBlendMode(p->sharp_tex, SDL_BLENDMODE_NONE);
+            p->sharp_w = width * k; p->sharp_h = height * k;
+        } else fprintf(stderr, "[LUNAR-PRESENT] smooth scaling texture: %s\n", SDL_GetError());
+    }
+    if (sharp && p->sharp_tex) {
+        if (p->sharp_k != k || !p->sharp_said) {
+            fprintf(stderr, "[LUNAR-PRESENT] smooth scaling: map drawn at %dx (%dx%d), stretched to %dx%d\n", k, width * k, height * k, ow, oh);
+            p->sharp_k = k; p->sharp_said = 1;
+        }
+        SDL_RenderSetLogicalSize(p->renderer, 0, 0);
+        if (SDL_SetRenderTarget(p->renderer, p->sharp_tex) != 0) { sharp = 0; SDL_RenderSetLogicalSize(p->renderer, width, height); }
+        else { SDL_RenderSetViewport(p->renderer, NULL); SDL_RenderSetScale(p->renderer, (float)k, (float)k); }
+    } else {
+        sharp = 0;
+        SDL_RenderSetLogicalSize(p->renderer, width, height);
+    }
     SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
-    if (SDL_RenderClear(p->renderer) != 0) return 0;
-    for (int i = 0; i < n; ++i) {
+    int ok = SDL_RenderClear(p->renderer) == 0;
+    for (int i = 0; ok && i < n; ++i) {
         SDL_Rect clip = {L[i].clip_x, L[i].clip_y, L[i].clip_w, L[i].clip_h};
         SDL_Rect full = {0, 0, width, height};
         SDL_RenderSetClipRect(p->renderer, L[i].clip_w > 0 && L[i].clip_h > 0 ? &clip : &full);
         SDL_Rect src = {0, 0, L[i].width, L[i].height};
         SDL_FRect dst = {L[i].x, L[i].y, (float)L[i].width, (float)L[i].height};
-        if (SDL_RenderCopyF(p->renderer, p->lay_tex[L[i].slot], &src, &dst) != 0) { SDL_RenderSetClipRect(p->renderer, NULL); return 0; }
+        if (SDL_RenderCopyF(p->renderer, p->lay_tex[L[i].slot], &src, &dst) != 0) ok = 0;
     }
     SDL_RenderSetClipRect(p->renderer, NULL);
-    return 1;
+    if (sharp) {                                     /* back to the window: stretch the whole-number picture */
+        SDL_SetRenderTarget(p->renderer, NULL);
+        SDL_RenderSetScale(p->renderer, 1.0f, 1.0f);
+        SDL_RenderSetLogicalSize(p->renderer, width, height);
+        SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
+        if (ok && (SDL_RenderClear(p->renderer) != 0 || SDL_RenderCopy(p->renderer, p->sharp_tex, NULL, NULL) != 0)) ok = 0;
+    }
+    return ok;
 }
 
 /* TV mode active now: chosen at start, a 58.5-61.5 Hz display, VSync lock not turned off. */

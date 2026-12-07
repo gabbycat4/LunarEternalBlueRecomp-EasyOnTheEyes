@@ -181,16 +181,24 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
  LUNAR_PARTY_FOLLOW=0 = old behaviour. NOT TESTED. Backup work/lunar_video.c.before-partyfollow.
 ## Dec 6 03:05 local - Party follow TESTED by the user: "runs perfect". World map dash works.
 ## >>> START HERE IN A NEW CHAT <<<  (remaining checklist)
- [ ] 4. PS3 pad test: USB, then Bluetooth, with the PS4 pad also connected (last pressed
+ [ ] 4. PS3 pad test: USB, then Bluetooth, with the PS4 pad also connected (last pressed - PS3 controller worked! PS4 controller I could easily go between the two. 
         plays; PS button opens F1; stick moves in the menu). Log lines "[gamepad] ...".
- [ ] 5. Fast disc "Fast seek + read": play the forest once from work/bram/forest-before-*.brm
+ [ ] 5. Fast disc "Fast seek + read": play the forest once from work/bram/forest-before-*.brm - I didn't get any issues with this again so I'll just have to keep an eye on it. I beat that forest and I'm through that forest and I was running at fast-seek plus read and it didn't crash again. 
         with LUNAR_FAST_DISC=2 (stricter whole-sector backpressure, untested). If it holds,
         it can become the default again; if "Native execution stopped" -> keep Fast seek.
- [ ] 6. Plasma: dry run at home (XG270 at 60 Hz, LUNAR_SCREEN=tv, check "[tv]" lines and
-        the exit "REPEATED PICTURES x of N"), build the AppImage
+     6. Screen flash In Takkar town. I put an image in the I put an image in the projects folder for Lunar Eternal Blue Recomp Lunar Eternal Blue dot png. I also recorded a video with my cell phone, Takkartown flash motion blur when stopping and start moving.mp4.We added a gentle start option and a soft and busy floors option. I wouldn't just say it's this town but it's most obvious in this town so far but it seems like there's still that blur flash present throughout no matter where I'm moving in the game so it'd be cool to start with this.    
+        - noticed another bug on the start of the game when you're running on 240 FPS mode when the story text comes in the text is shaking when I flip it to 60 FPS the text is fine so I put a video in the project folder called open story text shaking 240 FPS not 60 FPS dot mp4 
+[ ] 7. Plasma: dry run at home (XG270 at 60 Hz, LUNAR_SCREEN=tv, check "[tv]" lines and
+        the exit "REPEATED PICTURES x of N"), build the AppImage - For when we get to this step, this build app image, can you write me like a little program app so that I can do this for other recomps? Because I have to build an app image for another game after this. And it'd be convenient just for me to be able to open a little program and then point it to the next folder. And then it just builds the app image for me. Because every game I'm making is going to be tested on the plasma TV like this. 
         (bash tools/release/make_appimage.sh), Warpinator to the plasma PC, F1 > Video >
         Screen = TV 60 Hz, restart, 3-5 min (world map, town, battle, cutscene), logs to
         ~/Projects/PlasmaTVtest/. LUNAR_TV_CSV=file for per-frame data, LUNAR_TV_HANDOVER=0 to A/B.
- [ ] 7. GitHub: README.md already written (add World map dash, Random battles, Party follow
+ [ ] 8. GitHub: README.md already written (add World map dash, Random battles, Party follow
         if missing), create repo, push, release v0.1.0 with the AppImage + .sha256.
- [ ] Keep play-testing; back up saves per area; report any "Native execution stopped" line.
+ [ ] Keep play-testing; back up saves per area; report any "Native execution stopped" line. 
+
+## Dec 6 20:55 - item 6 (Takkar flash) BUILT IN CODE, NOT TESTED: see notes.txt "Takkar".
+  Cause = plane A see-through checker shadows (not blended) + brick rows rippling at 4.82x.
+  New: shadow blend (LUNAR_SHADOW_BLEND), F1 Video "Smooth scaling" (LUNAR_SHARP_SCALE).
+  Test: cmake --build build/native, Takkar walk/stop/start, A/B Smooth scaling in F1.
+  NEXT after that: opening story text shaking at 240 Hz (Openstorytextshakingat240fpsnot60fps.mp4).
