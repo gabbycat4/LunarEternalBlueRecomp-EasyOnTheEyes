@@ -1,0 +1,10 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Lunar: Eternal Blue",
+  "system": "Sega CD",
+  "type": "recomp",
+  "status": "playable",
+  "targets": ["Linux"],
+  "toolchain": "Segacdrecomp",
+  "original": {"region": "USA"}
+}
