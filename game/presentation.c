@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define SEGACD_DEFAULT_WIDTH 320
 #define SEGACD_DEFAULT_HEIGHT 224
@@ -72,6 +73,13 @@ struct SegaCDPresentation {
     uint64_t lay_ver[LUNAR_LAYER_SLOTS];
     SDL_Texture *sharp_tex;                   /* Smooth scaling: whole-number-size picture, stretched linearly */
     int sharp_w, sharp_h, sharp_k, sharp_said;
+    /* Still softening (Dec 26, from Mystic Quest / Ninja Gaiden): see still_step(). */
+    SDL_Texture *still_s, *still_a, *still_b; int still_w, still_h;   /* window size, map and plain pictures */
+    unsigned long long still_pics, still_full, still_none;
+    double still_prev, still_now;             /* amount 0..1 at phase 0 and 1 of this game frame */
+    int still_env, still_unknown, still_failed;
+    FILE *still_log;
+    unsigned plain_run, moments;              /* log: when a late or an odd picture happened */
     uint64_t hr_return_at;                    /* when the layered path last returned to the game */
     unsigned long long hr_pictures, hr_frames, hr_dropped, hr_late, hr_fallback, hr_repeats;
     double hr_late_max_ms, hr_step_max_ms, hr_step_sum_ms, hr_rate;
@@ -225,6 +233,16 @@ static void chart_draw(SegaCDPresentation *p)
  * kind (1 layered, 2 repeat, 3 plain), 1 = missed refresh (> 1.5 refreshes). */
 FILE *lunar_timing_log;
 int lunar_fast_read;                           /* Fast disc loading level 2 chosen (standalone.c applies it) */
+/* One log line with the clock time, so that "it stuttered just now" can be found afterwards (60 at most). */
+static void log_moment(SegaCDPresentation *p, const char *what, double value, const char *unit)
+{
+    if (p->moments >= 60) return;
+    time_t t = time(NULL);
+    const struct tm *tm = localtime(&t);
+    char at[16] = "";
+    if (tm) strftime(at, sizeof at, "%H:%M:%S", tm);
+    fprintf(stderr, "[LUNAR-MOMENT] %s  %s: %.1f %s%s\n", at, what, value, unit, ++p->moments == 60 ? " (no more of these lines)" : "");
+}
 /* The note: bottom left, in game pixels, for 2 seconds. */
 static void note_set(SegaCDPresentation *p, const char *text)
 {
@@ -265,7 +283,10 @@ static void chart_present(SegaCDPresentation *p, int kind)
     uint64_t t = SDL_GetPerformanceCounter();
     if (p->vsync_on == 1 && p->chart_count) {
         double ms = (double)(t - p->chart_t[(p->chart_head + 511u) & 511u]) * 1000.0 / (double)p->frequency;
-        if (ms > 1500.0 / display_rate(p) && ms < 100.0) ++p->vl_missed;
+        if (ms > 1500.0 / display_rate(p) && ms < 100.0) {
+            ++p->vl_missed;
+            log_moment(p, kind == 1 ? "late picture on a map or in a battle" : "late picture (menu, movie, loading)", ms, "ms");
+        }
     }
     if (lunar_timing_log && p->chart_count) {
         double us = (double)(t - p->chart_t[(p->chart_head + 511u) & 511u]) * 1e6 / (double)p->frequency;
@@ -276,6 +297,14 @@ static void chart_present(SegaCDPresentation *p, int kind)
     p->chart_kind[p->chart_head] = (uint8_t)kind;
     p->chart_head = (p->chart_head + 1u) & 511u;
     if (p->chart_count < 512u) ++p->chart_count;
+}
+
+static void still_free(SegaCDPresentation *p)
+{
+    if (p->still_s) SDL_DestroyTexture(p->still_s);
+    if (p->still_a) SDL_DestroyTexture(p->still_a);
+    if (p->still_b) SDL_DestroyTexture(p->still_b);
+    p->still_s = p->still_a = p->still_b = NULL; p->still_w = p->still_h = 0;
 }
 
 static char *copy_string(const char *value) {
@@ -334,6 +363,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->battle_speed = clamp_value((int)value, 1, 4);
     else if (strcmp(line, "pixel_perfect") == 0)
         settings->pixel_perfect = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "still_soften") == 0)
+        settings->still_soften = clamp_value((int)value, 0, 3);
     else if (strcmp(line, "soften") == 0)
         settings->soften = clamp_value((int)value, 0, 3);
     else if (strcmp(line, "steady_camera") == 0)
@@ -405,7 +436,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -433,7 +464,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.fast_disc,
                               presentation->settings.screen,
                               presentation->settings.world_dash,
-                              presentation->settings.sharp_scale);
+                              presentation->settings.sharp_scale,
+                              presentation->settings.still_soften);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -632,6 +664,7 @@ static int game_inputs_held(const SegaCDPresentation *presentation) {
 static const char *const lunar_encounter_names[] = {"Normal", "Half", "Quarter", "Eighth"};
 static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
 static const char *const lunar_soften_names[] = {"Off", "Light", "Medium", "Strong"};
+static const char *const lunar_still_names[] = {"Off", "Light 30", "Medium 40", "Strong 50"};
 static const char *const lunar_fast_disc_names[] = {"Off", "Fast seek", "Fast seek + read"};
 static const char *const lunar_screen_names[] = {"Monitor", "TV 60 Hz", "TV 60 Hz, fill"};
 /* "3  Dec 18 05:57" / "3  empty": the menu reads these at every drawing; refilled when it opens
@@ -678,6 +711,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.sharp_scale", "Video", "Smooth scaling",
      "Map screens are drawn at a whole-number size and then smoothly stretched to fill the screen, so fine lines (bricks, roof tiles, floors) keep the same thickness while the map moves instead of rippling - a bit like a CRT. Edges are slightly softer. Off = sharp pixels of uneven size. Not used with Pixel-perfect size; high refresh rate only.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
+    {"lunar.still_soften", "Easy on the Eyes", "Still softening",
+     "Calms the flash at start and stop. A screen looks a little soft while the map moves and razor sharp the moment it stops. This makes the whole picture a touch softer while it stands still and fades that away as you start to walk, so the sharpness stays even. High refresh rate only, not in TV mode.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_still_names, 4, NULL},
     {"lunar.soften", "Easy on the Eyes", "Soften busy floors",
      "Tiny high-contrast dots on floors (cobblestones, caves, sand) are softened a little so they don't flash when you start walking, the way a CRT blended them. Light 35%, Medium 50%, Strong 60%. Floors and backgrounds only; characters stay sharp.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_soften_names, 4, NULL},
@@ -704,6 +740,7 @@ static int *lunar_setting(SegaCDPresentationSettings *s, const RecompRuntimeUiIt
     if (!strcmp(item->key, "lunar.battle_speed")) return &s->battle_speed;
     if (!strcmp(item->key, "lunar.state_slot")) return &s->state_slot;
     if (!strcmp(item->key, "lunar.pixel_perfect")) return &s->pixel_perfect;
+    if (!strcmp(item->key, "lunar.still_soften")) return &s->still_soften;
     if (!strcmp(item->key, "lunar.soften")) return &s->soften;
     if (!strcmp(item->key, "lunar.steady_camera")) return &s->steady_camera;
     if (!strcmp(item->key, "lunar.frame_chart")) return &s->frame_chart;
@@ -747,7 +784,7 @@ static int lunar_set_extra(void *context, const RecompRuntimeUiItem *item, int v
     int *v = lunar_setting(&p->settings, item);
     if (!v) return 0;
     *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOT_UNDO) :
-         !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 3) :
+         !strcmp(item->key, "lunar.soften") || !strcmp(item->key, "lunar.still_soften") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.fast_disc") ? clamp_value(value, 0, 2) :
          !strcmp(item->key, "lunar.screen") ? clamp_value(value, 0, 2) :
          !strcmp(item->key, "lunar.encounters") ? clamp_value(value, 0, 3) :
@@ -798,6 +835,7 @@ static int lunar_value_look(void *context, const RecompRuntimeUiItem *item) {
     if (!p || !item || !item->key) return 0;
     if (item->type == RECOMP_RUNTIME_UI_ACTION) return lunar_is_enabled(p, item) ? 0 : 3;
     if (!strcmp(item->key, "lunar.state_slot") && !lunar_slots_exists(p->settings.state_slot)) return 3;
+    if (!strcmp(item->key, "lunar.still_soften") && (!p->settings.high_refresh || p->tv)) return 3;
     if (!strcmp(item->key, "lunar.gentle_start") && !p->settings.steady_camera) return 3;
     if (!strcmp(item->key, "lunar.sharp_scale") && p->settings.pixel_perfect) return 3;
     const int *now = lunar_setting(&p->settings, item), *usual = lunar_setting(&p->usual, item);
@@ -859,6 +897,7 @@ static void lunar_usual_settings(SegaCDPresentationSettings *s) {
     s->state_slot = 1;
     s->pixel_perfect = 0;
     s->soften = 1;          /* Light */
+    s->still_soften = 2;    /* Dec 26: Medium 40, the user's choice after comparing */
     s->world_dash = 1;      /* Dec 6: user asked for it */
     s->sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */
     s->screen = 0;                /* Monitor */
@@ -928,6 +967,10 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     { const char *e = getenv("LUNAR_BATTLE_SPEED"); if (e && *e) presentation->settings.battle_speed = clamp_value(atoi(e), 1, 4); }
     { const char *e = getenv("LUNAR_ENCOUNTERS"); if (e && *e) presentation->settings.encounters = clamp_value(atoi(e), 0, 3); }
     { const char *e = getenv("LUNAR_SOFTEN"); if (e && *e) presentation->settings.soften = clamp_value(atoi(e), 0, 3); }
+    { const char *e = getenv("LUNAR_STILL_SOFT");      /* percent for one run, any value */
+      presentation->still_env = e && *e ? clamp_value(atoi(e), 0, 100) : -1;
+      const char *l = getenv("LUNAR_STILL_LOG");
+      if (l && *l && (presentation->still_log = fopen(l, "w"))) fprintf(presentation->still_log, "frame,speed,amount\n"); }
     lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
     lunar_env_override(&presentation->settings.sharp_scale, "LUNAR_SHARP_SCALE");
     presentation->tv = presentation->settings.screen;
@@ -1039,6 +1082,9 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
     if (presentation->sharp_tex) SDL_DestroyTexture(presentation->sharp_tex);
     if (presentation->note_tex) SDL_DestroyTexture(presentation->note_tex);
+    if (presentation->still_pics) fprintf(stderr, "[LUNAR-PRESENT] still softening: %llu pictures, full %llu, none (map moving) %llu, in between %llu\n", presentation->still_pics, presentation->still_full, presentation->still_none, presentation->still_pics - presentation->still_full - presentation->still_none);
+    still_free(presentation);
+    if (presentation->still_log) fclose(presentation->still_log);
     segacd_presentation_ui_destroy(presentation->ui);
     genesis_hd_gpu_destroy(presentation->hd_gpu);
     if (presentation->texture) SDL_DestroyTexture(presentation->texture);
@@ -1067,6 +1113,7 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
         if(presentation->sharp_tex){SDL_DestroyTexture(presentation->sharp_tex);presentation->sharp_tex=NULL;}
         if(presentation->note_tex){SDL_DestroyTexture(presentation->note_tex);presentation->note_tex=NULL;}
         presentation->note_until=0;
+        still_free(presentation);
     }
     was_open = segacd_presentation_ui_is_open(presentation->ui);
     was_draining = presentation->block_until_release;
@@ -1262,7 +1309,118 @@ static double display_rate(SegaCDPresentation *p)
     return 60.0;
 }
 
-static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int width, int height)
+/* STILL SOFTENING (Dec 26 2026; idea and recipe: EasyOnTheEyes_StillSoften.txt, first in Mystic
+ * Quest, then Ninja Gaiden). On an LED the picture is a little soft while it scrolls and razor
+ * sharp the moment it stops; that switch reads as a flash at every start and stop. Here the
+ * whole picture is slightly softened while it stands still, and the softening fades out as
+ * the shown map picks up speed: amount = strength x (1 - speed / 1 px per frame), never more
+ * than 1/16 per game frame, spread evenly over the in-between pictures.
+ * No shaders: the picture S is copied half a pixel up-left with linear filtering into A, then
+ * half a pixel down-right into B (= a 3x3 tent, 1-2-1); B goes over S with alpha = amount.
+ * While the setting is on EVERY picture takes this path, also at amount 0, so that nothing
+ * but the amount ever changes. Setting Off = the old drawing code, untouched. */
+static double still_strength(const SegaCDPresentation *p)
+{
+    static const double k[4] = {0.0, 0.30, 0.40, 0.50};
+    if (p->tv || !p->high_refresh || p->hd_requested || p->still_failed) return 0.0;
+    return p->still_env >= 0 ? p->still_env / 100.0 : k[clamp_value(p->settings.still_soften, 0, 3)];
+}
+/* Once per game frame, before its pictures. */
+static void still_step(SegaCDPresentation *p, int ui_open)
+{
+    double strength = still_strength(p), speed = lunar_video_shown_speed();
+    p->still_prev = p->still_now;
+    if (strength <= 0.0) { p->still_prev = p->still_now = 0.0; return; }
+    if (!p->running || ui_open) { p->still_prev = p->still_now = strength; return; }   /* menu: see it at once */
+    double target = strength;
+    if (speed >= 0.0) { p->still_unknown = 0; target = strength * (speed < 1.0 ? 1.0 - speed : 0.0); }
+    else if (++p->still_unknown <= 6) target = p->still_now;     /* a single plain frame in a walk: hold */
+    double d = target - p->still_now, m = 1.0 / 16.0;
+    p->still_now += d > m ? m : d < -m ? -m : d;
+    if (p->still_log) { static unsigned long long f; fprintf(p->still_log, "%llu,%.3f,%.4f\n", f++, speed, p->still_now); }
+}
+static int still_targets(SegaCDPresentation *p, int w, int h)
+{
+    if (p->still_s && p->still_w == w && p->still_h == h) return 1;
+    SDL_Texture **t[3] = {&p->still_s, &p->still_a, &p->still_b};
+    for (int i = 0; i < 3; ++i) {
+        if (*t[i]) SDL_DestroyTexture(*t[i]);
+        *t[i] = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+        if (!*t[i]) {
+            fprintf(stderr, "[LUNAR-PRESENT] still softening off, no render target: %s\n", SDL_GetError());
+            p->still_failed = 1; still_free(p);
+            return 0;
+        }
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+        SDL_SetTextureScaleMode(*t[i], SDL_ScaleModeLinear);
+#endif
+        SDL_SetTextureBlendMode(*t[i], i == 2 ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
+    }
+    p->still_w = w; p->still_h = h;
+    fprintf(stderr, "[LUNAR-PRESENT] still softening %.0f%% at %dx%d\n", still_strength(p) * 100.0, w, h);
+    return 1;
+}
+/* The game picture's place in the window, as SDL's logical size puts it. */
+static int still_fit(SegaCDPresentation *p, int width, int height, SDL_Rect *r)
+{
+    int ow = 0, oh = 0;
+    if (SDL_GetRendererOutputSize(p->renderer, &ow, &oh) != 0 || ow < width || oh < height) return 0;
+    double sx = (double)ow / width, sy = (double)oh / height, s = sx < sy ? sx : sy;
+    if (SDL_RenderGetIntegerScale(p->renderer)) s = (int)s;
+    r->w = (int)(width * s + 0.001); r->h = (int)(height * s + 0.001);
+    r->x = (ow - r->w) / 2; r->y = (oh - r->h) / 2;
+    return 1;
+}
+/* Start drawing into S (window size: soft by one SCREEN pixel, as in the other games) in game pixels; still_end() makes the soft copy. */
+static int still_begin(SegaCDPresentation *p, const SDL_Rect *at, int width, int height)
+{
+    if (!still_targets(p, at->w, at->h)) return 0;
+    SDL_RenderSetLogicalSize(p->renderer, 0, 0);
+    if (SDL_SetRenderTarget(p->renderer, p->still_s) != 0) { p->still_failed = 1; return 0; }
+    SDL_RenderSetViewport(p->renderer, NULL);
+    SDL_RenderSetScale(p->renderer, (float)at->w / (float)width, (float)at->h / (float)height);
+    return 1;
+}
+static int still_end(SegaCDPresentation *p, int blur)
+{
+    SDL_Renderer *r = p->renderer;
+    int ok = 1;
+    SDL_RenderSetClipRect(r, NULL);
+    for (int i = 0; blur && i < 2; ++i) {
+        SDL_Texture *from = i ? p->still_a : p->still_s, *to = i ? p->still_b : p->still_a;
+        float o = i ? 0.5f : -0.5f;
+        SDL_FRect d = {o, o, (float)p->still_w, (float)p->still_h};
+        ok &= SDL_SetRenderTarget(r, to) == 0;
+        SDL_RenderSetViewport(r, NULL); SDL_RenderSetScale(r, 1.0f, 1.0f);
+        ok &= SDL_RenderCopy(r, from, NULL, NULL) == 0;        /* the row and column the shift leaves open */
+        ok &= SDL_RenderCopyF(r, from, NULL, &d) == 0;
+    }
+    SDL_SetRenderTarget(r, NULL);
+    SDL_RenderSetScale(r, 1.0f, 1.0f);
+    return ok;
+}
+/* S and, over it, the soft copy, 1:1 into the window. */
+static int still_show(SegaCDPresentation *p, double amount, const SDL_Rect *at, int width, int height)
+{
+    SDL_Renderer *r = p->renderer;
+    SDL_RenderSetLogicalSize(r, 0, 0);
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+    int ok = SDL_RenderClear(r) == 0 && SDL_RenderCopy(r, p->still_s, NULL, at) == 0;
+    int a = (int)(amount * 255.0 + 0.5);
+    if (ok && a > 0) {
+        SDL_SetTextureAlphaMod(p->still_b, (Uint8)a);
+        ok = SDL_RenderCopy(r, p->still_b, NULL, at) == 0;
+    }
+    ++p->still_pics; p->still_full += a > 0 && amount > still_strength(p) - 0.002; p->still_none += a == 0;
+    SDL_RenderSetLogicalSize(r, width, height);        /* the note and the frame chart expect it */
+    return ok;
+}
+static double still_amount(const SegaCDPresentation *p, double phase)
+{
+    return p->still_prev + (p->still_now - p->still_prev) * (phase < 0.0 ? 0.0 : phase > 1.0 ? 1.0 : phase);
+}
+
+static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int width, int height, double phase)
 {
     for (int i = 0; i < n; ++i) {
         unsigned s = L[i].slot;
@@ -1291,6 +1449,8 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
      * 1/k px steps), which is then stretched to the window with linear filtering (only the last
      * 4.82/4 = 1.2x is smooth). LUNAR_SHARP_SCALE=0 / F1 Video "Smooth scaling" Off = the old way. */
     int ow = 0, oh = 0, k = 0, sharp = 0;
+    SDL_Rect at;
+    int still = still_strength(p) > 0.0 && still_fit(p, width, height, &at);
     if (p->settings.sharp_scale && !SDL_RenderGetIntegerScale(p->renderer) && SDL_RenderTargetSupported(p->renderer) &&
         SDL_GetRendererOutputSize(p->renderer, &ow, &oh) == 0 && width > 0 && height > 0) {
         double sx = (double)ow / width, sy = (double)oh / height, sc = sx < sy ? sx : sy;
@@ -1315,11 +1475,11 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
             p->sharp_k = k; p->sharp_said = 1;
         }
         SDL_RenderSetLogicalSize(p->renderer, 0, 0);
-        if (SDL_SetRenderTarget(p->renderer, p->sharp_tex) != 0) { sharp = 0; SDL_RenderSetLogicalSize(p->renderer, width, height); }
+        if (SDL_SetRenderTarget(p->renderer, p->sharp_tex) != 0) { sharp = 0; still = 0; SDL_RenderSetLogicalSize(p->renderer, width, height); }
         else { SDL_RenderSetViewport(p->renderer, NULL); SDL_RenderSetScale(p->renderer, (float)k, (float)k); }
     } else {
         sharp = 0;
-        SDL_RenderSetLogicalSize(p->renderer, width, height);
+        if (!still || !still_begin(p, &at, width, height)) { still = 0; SDL_RenderSetLogicalSize(p->renderer, width, height); }
     }
     SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
     int ok = SDL_RenderClear(p->renderer) == 0;
@@ -1332,6 +1492,16 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
         if (SDL_RenderCopyF(p->renderer, p->lay_tex[L[i].slot], &src, &dst) != 0) ok = 0;
     }
     SDL_RenderSetClipRect(p->renderer, NULL);
+    if (still && sharp) {                            /* the whole-number picture, stretched into S instead of the window */
+        SDL_RenderSetScale(p->renderer, 1.0f, 1.0f);
+        if (still_begin(p, &at, width, height)) ok &= SDL_RenderCopy(p->renderer, p->sharp_tex, NULL, NULL) == 0;
+        else still = 0;
+    }
+    if (still) {
+        double amount = still_amount(p, phase);
+        int done = still_end(p, amount > 0.002);
+        return ok && done && still_show(p, amount, &at, width, height);
+    }
     if (sharp) {                                     /* back to the window: stretch the whole-number picture */
         SDL_SetRenderTarget(p->renderer, NULL);
         SDL_RenderSetScale(p->renderer, 1.0f, 1.0f);
@@ -1415,7 +1585,7 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
         int n = lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height);
         if (n <= 0) { if (p->hr_frames) ++p->hr_fallback; return 0; }
         set_vsync(p, 1);
-        if (!draw_layers(p, L, n, width, height)) return 0;
+        if (!draw_layers(p, L, n, width, height, 1.0)) return 0;
         tv_present(p, 1, rate);
         vlock_account(p, 1, rate);
         ++p->hr_pictures; ++p->hr_frames;
@@ -1433,7 +1603,7 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
         int shown = 0;
         for (int k = 0; k < vn; ++k) {
             int n = lunar_video_layers((double)k / vn, L, LUNAR_LAYER_SLOTS, width, height);
-            if (n <= 0 || !draw_layers(p, L, n, width, height)) break;
+            if (n <= 0 || !draw_layers(p, L, n, width, height, (double)k / vn)) break;
             chart_present(p, 1);
             ++shown; ++p->hr_pictures;
         }
@@ -1453,7 +1623,7 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
         uint64_t now = SDL_GetPerformanceCounter();
         if (now > at && now - at > display_period) { ++p->hr_dropped; continue; }   /* never a burst */
         int n = lunar_video_layers(phase, L, LUNAR_LAYER_SLOTS, width, height);
-        if (n <= 0 || !draw_layers(p, L, n, width, height)) break;
+        if (n <= 0 || !draw_layers(p, L, n, width, height, phase)) break;
         genesis_host_wait_until(at, p->frequency);      /* precise: 240 Hz slots are 4.17 ms */
         now = SDL_GetPerformanceCounter();
         if (now > at) {
@@ -1466,7 +1636,7 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
     }
     if (!shown) {                                                /* everything was overdue: show the frame now */
         int n = lunar_video_layers(1.0, L, LUNAR_LAYER_SLOTS, width, height);
-        if (n <= 0 || !draw_layers(p, L, n, width, height)) return 0;
+        if (n <= 0 || !draw_layers(p, L, n, width, height, 1.0)) return 0;
         chart_present(p, 1);
         ++p->hr_pictures;
     }
@@ -1481,6 +1651,15 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
         p->hr_late_max_ms = p->hr_step_max_ms = 0.0;
     }
     return 1;
+}
+
+/* The game's own picture into the window: as it is, or (still != NULL) from the still softening targets. */
+static int plain_draw(SegaCDPresentation *p, SDL_Texture *t, const SDL_Rect *still, double phase, int width, int height)
+{
+    if (still) return still_show(p, still_amount(p, phase), still, width, height);
+    SDL_RenderSetLogicalSize(p->renderer, width, height);
+    return SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255) == 0 && SDL_RenderClear(p->renderer) == 0 &&
+           SDL_RenderCopy(p->renderer, t, NULL, NULL) == 0;
 }
 
 int segacd_presentation_present(SegaCDPresentation *presentation,
@@ -1509,9 +1688,18 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
         int hide=!ui_open;
         if(hide!=presentation->cursor_hidden){SDL_ShowCursor(hide?SDL_DISABLE:SDL_ENABLE);presentation->cursor_hidden=hide;}
     }
+    still_step(presentation,ui_open);
     if((presentation->high_refresh||presentation->tv)&&presentation->running&&!ui_open&&!presentation->hd_requested&&
-       !presentation->settings.linear_filter&&present_layered(presentation,width,height))
-        return 1;   /* width/height stay those of the ordinary texture */
+       !presentation->settings.linear_filter&&present_layered(presentation,width,height)) {
+        /* a few unsmoothed pictures between smoothed ones would look like a flicker */
+        if(presentation->plain_run&&presentation->plain_run<=6)
+            log_moment(presentation,"unsmoothed pictures between smoothed ones",presentation->plain_run,"game frames");
+        presentation->plain_run=0;
+        return 1;
+    }
+    if(presentation->hr_frames&&presentation->running&&!ui_open&&!presentation->fast)++presentation->plain_run;
+    else presentation->plain_run=100;
+    /* width/height stay those of the ordinary texture */
     presentation->hr_return_at=0;
 #if GENESIS_FINAL_PIXEL_PIPELINE
     int stage=ui_open || (source_pitch_bytes&3);
@@ -1555,12 +1743,15 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
     if (frame_texture==presentation->texture&&SDL_UpdateTexture(presentation->texture, NULL, upload_pixels,
                           upload_pitch) != 0)
         return 0;
-    SDL_RenderSetLogicalSize(presentation->renderer, width, height);
-    SDL_SetRenderDrawColor(presentation->renderer, 0, 0, 0, 255);
-    if (SDL_RenderClear(presentation->renderer) != 0) return 0;
-    if (SDL_RenderCopy(presentation->renderer, frame_texture, NULL,
-                       NULL) != 0)
-        return 0;
+    /* Battles, menus and movies without layers: the same still softening, or the sharpness would jump. */
+    SDL_Rect still_at;
+    int still = still_strength(presentation) > 0.0 && still_fit(presentation, width, height, &still_at) &&
+                still_begin(presentation, &still_at, width, height);
+    if (still) {
+        if (SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0 ||
+            !still_end(presentation, presentation->still_prev > 0.002 || presentation->still_now > 0.002)) return 0;
+    }
+    if (!plain_draw(presentation, frame_texture, still ? &still_at : NULL, 0.0, width, height)) return 0;
     uint64_t ready = presentation->running ? SDL_GetPerformanceCounter() : 0;
     uint64_t deadline = 0;
     /* High refresh on, but this is a battle/movie/menu/title picture (no layers): the same
@@ -1587,9 +1778,7 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
     if (rvn) {                       /* same picture on each of the n refreshes, display as the clock */
         set_vsync(presentation, 1);
         for (int k = 0; k < rvn; ++k) {
-            if (k && (SDL_SetRenderDrawColor(presentation->renderer, 0, 0, 0, 255) != 0 ||
-                      SDL_RenderClear(presentation->renderer) != 0 ||
-                      SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0)) break;
+            if (k && !plain_draw(presentation, frame_texture, still ? &still_at : NULL, (double)k / rvn, width, height)) break;
             chart_present(presentation, 2);
             ++presentation->hr_repeats;
         }
@@ -1608,9 +1797,7 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
         while (presentation_clock_next(&presentation->clock, deadline, guest_period, &at, &phase)) {
             uint64_t now = SDL_GetPerformanceCounter();
             if (now > at && now - at > display_period) continue;
-            if (shown && (SDL_SetRenderDrawColor(presentation->renderer, 0, 0, 0, 255) != 0 ||
-                          SDL_RenderClear(presentation->renderer) != 0 ||
-                          SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0)) break;
+            if (shown && !plain_draw(presentation, frame_texture, still ? &still_at : NULL, phase, width, height)) break;
             genesis_host_wait_until(at, presentation->frequency);
             chart_present(presentation, 2);
             ++shown; ++presentation->hr_repeats;

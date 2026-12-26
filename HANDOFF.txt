@@ -240,3 +240,13 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   RULE: raise LUNAR_STATE_FORMAT (game/lunar_state.c) when a stored field changes its meaning.
   Proof for any later build: OLD_EXE=<old program> bash tools/lunar_state_restart_test.sh
   NEXT: user builds, looks, commits; then step 3 (still softening, starts Off).
+
+## Dec 26 2026 - Step 2 committed (cd83bd1). STEP 3 built in code: still softening (F1 > Easy on the Eyes), default OFF
+  Tests on Claude's machine fine (notes.txt, end). NOT yet built by the user, NOT COMMITTED.
+  To judge: Medium 40 against Off in the carnival, desert, cave; text; battles; opening story; chart F3 (no red).
+  Then choose the default (lunar_usual_settings in presentation.c) and commit. NEXT after that: step 4a (measure the map).
+
+## Dec 26 2026 - Step 3: Medium 40 chosen and now the default. Also: sprites stay smoothed when graphics are written
+  mid-picture; log has [LUNAR-MOMENT] lines with clock time. NOT yet built by the user, NOT COMMITTED.
+  OPEN: carnival flowers (plane A, 1-px dots) shimmer now and then: note the clock time, then look at the log.
+  NEXT: step 4a (widescreen: measure first).

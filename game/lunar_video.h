@@ -52,5 +52,8 @@ typedef struct LunarLayer {
 /* Layers of the latest frame for the picture at phase 0 (previous camera)
  * .. 1 (latest camera). Returns the count, or 0 = present the game's own
  * picture (not a field frame, a cut, a failed check, ...). */
+/* How fast the shown map glides in the latest frame, px per game frame (larger axis), after
+ * Steady camera and Gentle start: 0 = standing. -1 = unknown (no layers for this frame). */
+double lunar_video_shown_speed(void);
 int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int height);
 #endif

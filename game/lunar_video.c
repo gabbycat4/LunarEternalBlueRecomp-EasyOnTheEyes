@@ -979,8 +979,13 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
                 s_lsn = 0;
                 build_sprite_groups(f, pal, D, Dy);
                 unsigned long long dg = check_groups(f);
-                s_glide_ok = dg == 0;
-                ++s_g_frames; s_g_fail += dg != 0;
+                /* Dec 26: new graphics written while the frame was drawn make BOTH versions differ from the
+                 * real picture (d0, accepted above). The sprite groups then only have to be as good as the
+                 * plain layers; before, all sprites stood still for that frame and jumped (39 of 39, still1.txt). */
+                s_glide_ok = dg == 0 || (s_vram_mid && dg <= d0);
+                ++s_g_frames; s_g_fail += !s_glide_ok;
+                if (!s_glide_ok && s_g_fail <= 20)
+                    fprintf(stderr, "[LUNAR-VIDEO] game frame %llu: sprites not smoothed (%llu px differ)\n", frame, dg);
             } else s_pspr_ok = 0;
             if (ok) hist_push(W, H); else hist_clear();
             if (ok) blend_layers(W, H);                     /* after the checks: exact layers first */
@@ -1259,6 +1264,30 @@ int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int he
     if (s_nonempty[7]) put_layer(&out[k++], 21, s_W2, s_lay_w, s_lay_h, VV_W, 0, 0, NULL);
     k = put_sprites(out, k, 1, q, gx, gy, px, py);
     return k;
+}
+
+/* For Still softening. One camera with Steady camera: its own smooth speed. Otherwise (Steady
+ * camera off, two planes moving apart) the map's steps averaged over 16 frames, so that a
+ * scene creeping 1 px every few frames is a slow even speed and not a pulse. The map is plane
+ * B: the opening story (still stars, creeping text) counts as standing. */
+double lunar_video_shown_speed(void)
+{
+    static uint64_t last; static int hx[16], hy[16];
+    if (!s_layers_on || !s_lay_ok) return -1.0;
+    if (BO->serial != last) {
+        memmove(hx, hx + 1, 15 * sizeof hx[0]); memmove(hy, hy + 1, 15 * sizeof hy[0]);
+        hx[15] = s_lay_D; hy[15] = s_lay_Dy; last = BO->serial;
+    }
+    double x, y;
+    if (s_steady > 0 && s_lay_D == s_lay_DA && s_lay_Dy == s_lay_DAy) { x = s_lay_D - BO->g[1]; y = s_lay_Dy - BO->g[3]; }
+    else {
+        double sx = 0.0, sy = 0.0;
+        for (int i = 0; i < 16; ++i) { int w = i < 8 ? i + 1 : 16 - i; sx += w * hx[i]; sy += w * hy[i]; }
+        x = sx / 72.0; y = sy / 72.0;
+    }
+    if (x < 0) x = -x;
+    if (y < 0) y = -y;
+    return x > y ? x : y;
 }
 
 void lunar_video_set_options(int layers, int dither, int glide)

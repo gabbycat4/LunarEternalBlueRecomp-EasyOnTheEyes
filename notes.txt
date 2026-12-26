@@ -665,3 +665,39 @@ TESTED on Claude's test machine, every picture + all memory + sound + the captur
   NOT tested: an engine update; states moved to a PC with another build of the program (AppImage).
 Her Dec 7 carnival state was replaced in slot 1 by the Dec 26 test; the copy is work/before-step1/states/lunar_state_1.bin.
 Backups: work/before-step2/.
+
+Step 2 (above): built, looked good to gabbycat4, committed cd83bd1.
+
+## Dec 26 2026: STEP 3 (still softening), starts OFF
+F1 > Easy on the Eyes > Still softening: Off / Light 30 / Medium 40 / Strong 50 (settings still_soften=).
+  LUNAR_STILL_SOFT=0..100 = any percent for one run; LUNAR_STILL_LOG=file.csv = speed and amount per game frame.
+Compared with Mystic Quest, FF2, Albert, FF1 (her hint): 40 % is her value everywhere, at most 1/16 a step,
+  battles and menus soft too (FF1: "everything still is soft" liked), soft by one SCREEN pixel. Written new for SDL.
+presentation.c: still_step() amount = strength x (1 - shown camera speed / 1 px a frame), max 1/16 per game frame,
+  in-between pictures interpolate. All pictures go through S (window size) while the setting is on; S -> A
+  (-0.5 px, linear) -> B (+0.5 px) = 1-2-1 tent; B over S with alpha = amount. Off = the old drawing code.
+  Changed from the plan: softened at window size, not on the 4x picture (4x would be 1.2 screen pixels = blurrier).
+lunar_video.c: lunar_video_shown_speed() = map step minus steady-camera shift (so Gentle start makes the fade);
+  Steady camera off: steps averaged over 16 frames. Plane B only: the story's creeping text counts as still.
+  A few plain pictures inside a walk hold the amount (6 frames). TV mode, High refresh off: no softening, row grey.
+TESTED on Claude's test machine (OpenGL in software, 1920x1080): picture = the calculated tent at 40 % (except
+  8 pixel rows where window and target round a pixel edge the other way, constant); back to Off = identical.
+  Walks from copies of her states (carnival, desert, cave) + Steady camera off: 0.40 -> 0 in about 7 frames, never
+  more than 0.063 a frame. A battle: steady at full. Pixel-perfect and TV mode run.
+  NOT tested: real 240 Hz, speed on her graphics card, the opening story (title chose Continue), her eyes.
+Backups: work/before-step3/. Pictures: work/measure/step3/.
+
+Step 3 VERDICT (gabbycat4, still1.txt): Medium 40 = her choice, now the default (lunar_usual_settings).
+Her report: small flowers at the carnival fence shimmer now and then; perhaps a few stutters (flowersincarnival.mp4,
+  slow motion). MEASURED with her Dec 7 state replayed without a window:
+  - The flowers are not sprites and not animated by the game: plane A (front map layer, low priority), painted in
+    1-px dots of orange / blue / yellow. Soften busy floors only treats plane B, so never them.
+  - 285 frames of walking: the plane A pixels and our fine-pattern blending are the same at every step (only the
+    lowest screen row blends differently). 0 frames without layers, 0 sprite fallbacks there.
+  - Video, 298 pictures followed: no on/off flicker; flowers vary 0.4 % from picture to picture, tree 0.2, fence 0.1.
+    No clear stutter in the video (no short step followed by a double one).
+  - So: fine dots sliding by is the likely cause, NOT proven. Idea, not built: light softening for such dots on plane A.
+  - still1.txt: 12 late pictures of about 47,800; no times in the log, so not known where.
+FIXED: 39 frames where new graphics were written while the picture was drawn: the sprites fell back to unsmoothed for
+  that frame (seen here at a battle start: 7 of 7, now 0). Carnival walk identical to before (700 frames, CSV + sprites).
+NEW LOG LINES: [LUNAR-MOMENT] with clock time: late pictures, and 1..6 unsmoothed game frames between smoothed ones.
