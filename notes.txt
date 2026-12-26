@@ -724,3 +724,18 @@ TESTED: 12 robot runs with sides: SIDES GONE 0, kept 0, map without sides 0; sea
   Found on the way: after a load while walking the sides were missing until a stop (camera a step ahead): fixed.
 OPEN: people cut or missing at the old edge (step 5); E = map end, pictures ~/Projects/LunarEB_plan/E-map-end.png,
   now A (black). Leftover View mode row from Vay (did nothing) removed from the menu.
+
+Step 4: built, "everything looked amazing", committed 4729446. wide1.txt: 7,049 wide frames, SIDES GONE 0.
+  BUT 285 late pictures (before: 12 and 21), most in one burst from 18:18:34 on, up to 40 ms. Sides cost 0.94 ms a
+  frame (max 2.72), so not they alone; cause NOT known (the log did not say which part was late).
+
+## Dec 26 2026: STEP 4, answer E = B (the view stops at the map's end, the picture stays full)
+lunar_video.c view_shift(): where the frame would look beyond the map, the whole picture (map, people, menus) moves
+  sideways up to 71 px instead. The map slows down over 48 px of walking (EDGE) and then stands still: no hard stop.
+  Maps narrower than the screen: in the middle, black beside them. The strips grow on the side that shows more.
+  Still softening follows the map's speed ON THE SCREEN (0 at the end of a map). F1 menu: same place, no jump.
+TESTED: town walked to its left end in the window: full picture all the time, no step between frames (gap 0.0);
+  the rule for 9 map widths and 4 window shapes: 0 wrong; robot runs SIDES GONE 0; Off identical to before.
+  To know: near a map's end the game's menus and the F1 menu sit off the middle too (they move with the picture).
+LOG: [LUNAR-MOMENT] now one line a second for late pictures, with the cause: before drawing / in the display / the
+  game's frame. LUNAR_STILL_LOG has the shift too.

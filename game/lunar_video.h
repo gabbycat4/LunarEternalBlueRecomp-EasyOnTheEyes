@@ -52,6 +52,10 @@ typedef struct LunarLayer {
 /* Widescreen (Dec 26, step 4): fill the sides of map screens from the game's own map. x then runs
  * from -LUNAR_WIDE_SIDE to width + LUNAR_WIDE_SIDE (lunar_wide.h) in the layers below. */
 void lunar_video_set_wide(int on);
+/* Room for sides in the window, px of the game (0 .. LUNAR_WIDE_SIDE). Main thread, before the layers. */
+void lunar_video_set_view_side(int side);
+/* At the end of a map the picture leaves the middle of the frame by this many px (to the right). */
+double lunar_video_view_shift(double phase);
 /* Only the sides of the latest frame, for a picture shown without layers (F1 menu open). */
 int lunar_video_sides(LunarLayer *out, int max);
 /* Layers of the latest frame for the picture at phase 0 (previous camera)

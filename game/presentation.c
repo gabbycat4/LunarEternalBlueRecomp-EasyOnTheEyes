@@ -81,6 +81,8 @@ struct SegaCDPresentation {
     int still_env, still_unknown, still_failed;
     FILE *still_log;
     unsigned plain_run, moments;              /* log: when a late or an odd picture happened */
+    struct { time_t at; unsigned n, map; double worst, before, in, job; } late;   /* late pictures of one second */
+    double job_ms;
     uint64_t hr_return_at;                    /* when the layered path last returned to the game */
     unsigned long long hr_pictures, hr_frames, hr_dropped, hr_late, hr_fallback, hr_repeats;
     double hr_late_max_ms, hr_step_max_ms, hr_step_sum_ms, hr_rate;
@@ -237,12 +239,33 @@ int lunar_fast_read;                           /* Fast disc loading level 2 chos
 /* One log line with the clock time, so that "it stuttered just now" can be found afterwards (60 at most). */
 static void log_moment(SegaCDPresentation *p, const char *what, double value, const char *unit)
 {
-    if (p->moments >= 60) return;
+    if (p->moments >= 200) return;
     time_t t = time(NULL);
     const struct tm *tm = localtime(&t);
     char at[16] = "";
     if (tm) strftime(at, sizeof at, "%H:%M:%S", tm);
-    fprintf(stderr, "[LUNAR-MOMENT] %s  %s: %.1f %s%s\n", at, what, value, unit, ++p->moments == 60 ? " (no more of these lines)" : "");
+    fprintf(stderr, "[LUNAR-MOMENT] %s  %s: %.1f %s%s\n", at, what, value, unit, ++p->moments == 200 ? " (no more of these lines)" : "");
+}
+/* Late pictures, one line a second with the longest one and where its time went: the game's own work
+ * (with building the layers), drawing it, or waiting for the graphics driver and the display. */
+static void late_flush(SegaCDPresentation *p)
+{
+    if (!p->late.n || p->moments >= 200) { p->late.n = 0; return; }
+    const struct tm *tm = localtime(&p->late.at);
+    char at[16] = "";
+    if (tm) strftime(at, sizeof at, "%H:%M:%S", tm);
+    ++p->moments;
+    fprintf(stderr, "[LUNAR-MOMENT] %s  %u late pictures (%u on maps / in battles), longest %.1f ms: %.1f ms before drawing was done, "
+            "%.1f ms in the display; the game's frame took %.1f ms\n", at, p->late.n, p->late.map, p->late.worst, p->late.before, p->late.in, p->late.job);
+    p->late.n = 0;
+}
+static void late_picture(SegaCDPresentation *p, int kind, double ms, double before, double in)
+{
+    time_t now = time(NULL);
+    if (p->late.n && now != p->late.at) late_flush(p);
+    if (!p->late.n) { p->late.at = now; p->late.map = 0; p->late.worst = 0.0; }
+    ++p->late.n; p->late.map += kind == 1;
+    if (ms > p->late.worst) { p->late.worst = ms; p->late.before = before; p->late.in = in; p->late.job = p->job_ms; }
 }
 /* The note: bottom left, in game pixels, for 2 seconds. */
 static void note_set(SegaCDPresentation *p, const char *text)
@@ -280,13 +303,15 @@ static void chart_present(SegaCDPresentation *p, int kind)
 {
     note_draw(p);
     chart_draw(p);
+    uint64_t drawn = SDL_GetPerformanceCounter();
     SDL_RenderPresent(p->renderer);
     uint64_t t = SDL_GetPerformanceCounter();
     if (p->vsync_on == 1 && p->chart_count) {
         double ms = (double)(t - p->chart_t[(p->chart_head + 511u) & 511u]) * 1000.0 / (double)p->frequency;
         if (ms > 1500.0 / display_rate(p) && ms < 100.0) {
             ++p->vl_missed;
-            log_moment(p, kind == 1 ? "late picture on a map or in a battle" : "late picture (menu, movie, loading)", ms, "ms");
+            double in = (double)(t - drawn) * 1000.0 / (double)p->frequency;
+            late_picture(p, kind, ms, ms - in, in);
         }
     }
     if (lunar_timing_log && p->chart_count) {
@@ -981,7 +1006,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     { const char *e = getenv("LUNAR_STILL_SOFT");      /* percent for one run, any value */
       presentation->still_env = e && *e ? clamp_value(atoi(e), 0, 100) : -1;
       const char *l = getenv("LUNAR_STILL_LOG");
-      if (l && *l && (presentation->still_log = fopen(l, "w"))) fprintf(presentation->still_log, "frame,speed,amount\n"); }
+      if (l && *l && (presentation->still_log = fopen(l, "w"))) fprintf(presentation->still_log, "frame,speed,amount,shift0,shift1\n"); }
     lunar_env_override(&presentation->settings.widescreen, "LUNAR_WIDESCREEN");
     lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
     lunar_env_override(&presentation->settings.sharp_scale, "LUNAR_SHARP_SCALE");
@@ -1094,6 +1119,7 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
     if (presentation->sharp_tex) SDL_DestroyTexture(presentation->sharp_tex);
     if (presentation->note_tex) SDL_DestroyTexture(presentation->note_tex);
+    late_flush(presentation);
     if (presentation->still_pics) fprintf(stderr, "[LUNAR-PRESENT] still softening: %llu pictures, full %llu, none (map moving) %llu, in between %llu\n", presentation->still_pics, presentation->still_full, presentation->still_none, presentation->still_pics - presentation->still_full - presentation->still_none);
     still_free(presentation);
     if (presentation->still_log) fclose(presentation->still_log);
@@ -1349,7 +1375,7 @@ static void still_step(SegaCDPresentation *p, int ui_open)
     else if (++p->still_unknown <= 6) target = p->still_now;     /* a single plain frame in a walk: hold */
     double d = target - p->still_now, m = 1.0 / 16.0;
     p->still_now += d > m ? m : d < -m ? -m : d;
-    if (p->still_log) { static unsigned long long f; fprintf(p->still_log, "%llu,%.3f,%.4f\n", f++, speed, p->still_now); }
+    if (p->still_log) { static unsigned long long f; fprintf(p->still_log, "%llu,%.3f,%.4f,%.3f,%.3f\n", f++, speed, p->still_now, lunar_video_view_shift(0.0), lunar_video_view_shift(1.0)); }
 }
 static int still_targets(SegaCDPresentation *p, int w, int h)
 {
@@ -1594,6 +1620,7 @@ static void tv_present(SegaCDPresentation *p, int kind, double rate)
 void segacd_presentation_tv_handover(SegaCDPresentation *p, double job_ms)
 {
     if (!p) return;
+    p->job_ms = job_ms;
     uint64_t now = SDL_GetPerformanceCounter();
     if (!p->tv_on || !p->running || segacd_presentation_ui_is_open(p->ui) || p->fast || !p->tv_flip) { p->tv_start = now; return; }
     double rate = display_rate(p), period = 1000.0 / rate;
@@ -1700,6 +1727,7 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
 static int plain_compose(SegaCDPresentation *p, SDL_Texture *t, int width, int height, int view, int menu)
 {
     SDL_Rect in = {(view - width) / 2, 0, width, height};
+    SDL_FRect at = {(float)in.x + (menu ? (float)lunar_video_view_shift(1.0) : 0.0f), 0.0f, (float)width, (float)height};
     int ok = SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255) == 0 && SDL_RenderClear(p->renderer) == 0;
     if (menu && in.x > 0) {
         LunarLayer L[LUNAR_LAYER_SLOTS];
@@ -1714,7 +1742,7 @@ static int plain_compose(SegaCDPresentation *p, SDL_Texture *t, int width, int h
             SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
         }
     }
-    return ok && SDL_RenderCopy(p->renderer, t, NULL, in.x ? &in : NULL) == 0;
+    return ok && (in.x ? SDL_RenderCopyF(p->renderer, t, NULL, &at) : SDL_RenderCopy(p->renderer, t, NULL, NULL)) == 0;
 }
 /* ... into the window: as it is, or (still != NULL) from the still softening targets. */
 static int plain_draw(SegaCDPresentation *p, SDL_Texture *t, const SDL_Rect *still, double phase, int width, int height, int view, int menu)
@@ -1751,6 +1779,7 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
         if(hide!=presentation->cursor_hidden){SDL_ShowCursor(hide?SDL_DISABLE:SDL_ENABLE);presentation->cursor_hidden=hide;}
     }
     still_step(presentation,ui_open);
+    lunar_video_set_view_side((view_width(presentation,width,height)-width)/2);
     if((presentation->high_refresh||presentation->tv)&&presentation->running&&!ui_open&&!presentation->hd_requested&&
        !presentation->settings.linear_filter&&present_layered(presentation,width,height)) {
         /* a few unsmoothed pictures between smoothed ones would look like a flicker */
