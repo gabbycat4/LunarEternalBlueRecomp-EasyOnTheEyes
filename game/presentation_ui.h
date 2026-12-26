@@ -30,6 +30,7 @@ typedef struct SegaCDPresentationSettings {
     int battle_speed;     /* battle fast-forward: 1 normal .. 4 */
     int state_slot;       /* save-state slot 1..9 */
     int pixel_perfect;    /* whole-number scale only (black borders), boolean */
+    int widescreen;       /* Lunar Dec 26: 0 off, 1 = 16:9 (398 x 224), map screens show more of the map */
     int still_soften;     /* Lunar Dec 26: whole picture softer while it stands still: 0 off, 1..3 = 30/40/50 % */
     int soften;           /* soften busy floors: 0 off, 1 light, 2 strong */
     int steady_camera;    /* Lunar Dec 5: glide through the game's 1-frame camera pauses */

@@ -5,6 +5,7 @@
 
 #include "presentation_ui.h"
 #include "lunar_video.h"
+#include "lunar_wide.h"
 #include "cdd.h"
 #include "lunar_slots.h"
 #include "lunar_mods.h"
@@ -363,6 +364,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->battle_speed = clamp_value((int)value, 1, 4);
     else if (strcmp(line, "pixel_perfect") == 0)
         settings->pixel_perfect = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "widescreen") == 0)
+        settings->widescreen = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "still_soften") == 0)
         settings->still_soften = clamp_value((int)value, 0, 3);
     else if (strcmp(line, "soften") == 0)
@@ -436,7 +439,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\nwidescreen=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -465,7 +468,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.screen,
                               presentation->settings.world_dash,
                               presentation->settings.sharp_scale,
-                              presentation->settings.still_soften);
+                              presentation->settings.still_soften,
+                              presentation->settings.widescreen);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -557,9 +561,7 @@ static void persist_settings(void *context,
 
 static unsigned supported_view_modes(void *context) {
     (void)context;
-    return RECOMP_RUNTIME_UI_VIEW_MODE_NATIVE |
-           RECOMP_RUNTIME_UI_VIEW_MODE_FIXED_16_9 |
-           RECOMP_RUNTIME_UI_VIEW_MODE_ADAPTIVE;
+    return RECOMP_RUNTIME_UI_VIEW_MODE_NATIVE;   /* the Vay leftover rows never did anything; Video > Widescreen does */
 }
 
 static int is_game_key(SDL_Scancode key) {
@@ -664,6 +666,7 @@ static int game_inputs_held(const SegaCDPresentation *presentation) {
 static const char *const lunar_encounter_names[] = {"Normal", "Half", "Quarter", "Eighth"};
 static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
 static const char *const lunar_soften_names[] = {"Off", "Light", "Medium", "Strong"};
+static const char *const lunar_wide_names[] = {"Off", "16:9"};
 static const char *const lunar_still_names[] = {"Off", "Light 30", "Medium 40", "Strong 50"};
 static const char *const lunar_fast_disc_names[] = {"Off", "Fast seek", "Fast seek + read"};
 static const char *const lunar_screen_names[] = {"Monitor", "TV 60 Hz", "TV 60 Hz, fill"};
@@ -696,6 +699,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.battle_speed", "Gameplay", "Battle speed",
      "Battles run faster: 2x, 3x or 4x game speed (as fast as your computer allows), the sound sped up too (higher pitch). Only during battles; walking, towns and cutscenes stay normal.",
      RECOMP_RUNTIME_UI_CHOICE, 1, 4, 1, lunar_speed_names, 4, NULL},
+    {"lunar.widescreen", "Video", "Widescreen",
+     "16:9: towns, dungeons and the world map show more of the map at both sides; the picture keeps its size. Battles, movies and full-screen menus stay in the middle. High refresh rate only, not in TV mode.",
+     RECOMP_RUNTIME_UI_CHOICE, 0, 1, 1, lunar_wide_names, 2, NULL},
     {"lunar.high_refresh", "Video", "High refresh rate",
      "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
@@ -740,6 +746,7 @@ static int *lunar_setting(SegaCDPresentationSettings *s, const RecompRuntimeUiIt
     if (!strcmp(item->key, "lunar.battle_speed")) return &s->battle_speed;
     if (!strcmp(item->key, "lunar.state_slot")) return &s->state_slot;
     if (!strcmp(item->key, "lunar.pixel_perfect")) return &s->pixel_perfect;
+    if (!strcmp(item->key, "lunar.widescreen")) return &s->widescreen;
     if (!strcmp(item->key, "lunar.still_soften")) return &s->still_soften;
     if (!strcmp(item->key, "lunar.soften")) return &s->soften;
     if (!strcmp(item->key, "lunar.steady_camera")) return &s->steady_camera;
@@ -751,9 +758,11 @@ static int *lunar_setting(SegaCDPresentationSettings *s, const RecompRuntimeUiIt
     if (!strcmp(item->key, "lunar.sharp_scale")) return &s->sharp_scale;
     return NULL;
 }
+static int wide_on(const SegaCDPresentation *p) { return p->settings.widescreen && p->settings.high_refresh && !p->tv && !p->hd_requested; }
 static void lunar_apply_switches(SegaCDPresentation *p) {
     p->high_refresh = p->settings.high_refresh;
     lunar_video_set_options(p->settings.high_refresh || p->tv, p->settings.dither_blend, p->settings.sprite_glide);   /* Dec 6: TV mode needs the layers even with High refresh off */
+    lunar_video_set_wide(wide_on(p));
     lunar_mods_set_calm_dash(p->settings.calm_dash);
     lunar_mods_set_encounters(p->settings.encounters);
     lunar_mods_set_dash(p->settings.world_dash);
@@ -835,6 +844,7 @@ static int lunar_value_look(void *context, const RecompRuntimeUiItem *item) {
     if (!p || !item || !item->key) return 0;
     if (item->type == RECOMP_RUNTIME_UI_ACTION) return lunar_is_enabled(p, item) ? 0 : 3;
     if (!strcmp(item->key, "lunar.state_slot") && !lunar_slots_exists(p->settings.state_slot)) return 3;
+    if (!strcmp(item->key, "lunar.widescreen") && (!p->settings.high_refresh || p->tv)) return 3;
     if (!strcmp(item->key, "lunar.still_soften") && (!p->settings.high_refresh || p->tv)) return 3;
     if (!strcmp(item->key, "lunar.gentle_start") && !p->settings.steady_camera) return 3;
     if (!strcmp(item->key, "lunar.sharp_scale") && p->settings.pixel_perfect) return 3;
@@ -897,6 +907,7 @@ static void lunar_usual_settings(SegaCDPresentationSettings *s) {
     s->state_slot = 1;
     s->pixel_perfect = 0;
     s->soften = 1;          /* Light */
+    s->widescreen = 0;      /* Dec 26: Off until people at the sides are done and the user has looked */
     s->still_soften = 2;    /* Dec 26: Medium 40, the user's choice after comparing */
     s->world_dash = 1;      /* Dec 6: user asked for it */
     s->sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */
@@ -971,6 +982,7 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
       presentation->still_env = e && *e ? clamp_value(atoi(e), 0, 100) : -1;
       const char *l = getenv("LUNAR_STILL_LOG");
       if (l && *l && (presentation->still_log = fopen(l, "w"))) fprintf(presentation->still_log, "frame,speed,amount\n"); }
+    lunar_env_override(&presentation->settings.widescreen, "LUNAR_WIDESCREEN");
     lunar_env_override(&presentation->settings.pixel_perfect, "LUNAR_PIXEL_PERFECT");
     lunar_env_override(&presentation->settings.sharp_scale, "LUNAR_SHARP_SCALE");
     presentation->tv = presentation->settings.screen;
@@ -1420,7 +1432,21 @@ static double still_amount(const SegaCDPresentation *p, double phase)
     return p->still_prev + (p->still_now - p->still_prev) * (phase < 0.0 ? 0.0 : phase > 1.0 ? 1.0 : phase);
 }
 
-static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int width, int height, double phase)
+/* Width of the frame every picture is put into while Widescreen is on: 398 on a 16:9 screen, less
+ * if the window is narrower (the game picture never gets smaller for it). The 256 or 320 px
+ * picture sits in its middle: the same size and place as without Widescreen. */
+static int view_width(SegaCDPresentation *p, int width, int height)
+{
+    int ow = 0, oh = 0, v;
+    if (!wide_on(p) || SDL_GetRendererOutputSize(p->renderer, &ow, &oh) != 0 || oh <= 0) return width;
+    v = (int)((double)height * ow / oh + 0.5);
+    if (v > 256 + 2 * LUNAR_WIDE_SIDE) v = 256 + 2 * LUNAR_WIDE_SIDE;
+    v &= ~1;
+    return v > width ? v : width;
+}
+
+/* Layer pictures to the graphics card, only what changed. */
+static int upload_layers(SegaCDPresentation *p, const LunarLayer *L, int n)
 {
     for (int i = 0; i < n; ++i) {
         unsigned s = L[i].slot;
@@ -1442,6 +1468,30 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
             p->lay_ver[s] = L[i].version;
         }
     }
+    return 1;
+}
+/* Layers into the frame; the game picture (inner px wide) starts at vx. */
+static int place_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int vx, int inner, int height)
+{
+    int ok = 1;
+    for (int i = 0; ok && i < n; ++i) {
+        SDL_Rect clip = {L[i].clip_x + vx, L[i].clip_y, L[i].clip_w, L[i].clip_h};
+        SDL_Rect full = {vx, 0, inner, height};
+        if (clip.x < 0) { clip.w += clip.x; clip.x = 0; if (clip.w <= 0) continue; }
+        SDL_RenderSetClipRect(p->renderer, L[i].clip_w > 0 && L[i].clip_h > 0 ? &clip : &full);
+        SDL_Rect src = {0, 0, L[i].width, L[i].height};
+        SDL_FRect dst = {L[i].x + (float)vx, L[i].y, (float)L[i].width, (float)L[i].height};
+        if (SDL_RenderCopyF(p->renderer, p->lay_tex[L[i].slot], &src, &dst) != 0) ok = 0;
+    }
+    SDL_RenderSetClipRect(p->renderer, NULL);
+    return ok;
+}
+
+static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int width, int height, double phase)
+{
+    const int inner = width, vx = (view_width(p, width, height) - width) / 2;
+    width += 2 * vx;                                            /* from here on: the frame */
+    if (!upload_layers(p, L, n)) return 0;
     /* SMOOTH SCALING (Dec 6, Takkar bricks/roofs): at 4.82x with sharp pixels each game pixel is
      * 4 or 5 screen pixels depending on where it lands, so while the map glides (slowly at a walk's
      * start and end) rows of bricks swap between 4 and 5 px = ripples. Here the layers are drawn
@@ -1483,14 +1533,7 @@ static int draw_layers(SegaCDPresentation *p, const LunarLayer *L, int n, int wi
     }
     SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
     int ok = SDL_RenderClear(p->renderer) == 0;
-    for (int i = 0; ok && i < n; ++i) {
-        SDL_Rect clip = {L[i].clip_x, L[i].clip_y, L[i].clip_w, L[i].clip_h};
-        SDL_Rect full = {0, 0, width, height};
-        SDL_RenderSetClipRect(p->renderer, L[i].clip_w > 0 && L[i].clip_h > 0 ? &clip : &full);
-        SDL_Rect src = {0, 0, L[i].width, L[i].height};
-        SDL_FRect dst = {L[i].x, L[i].y, (float)L[i].width, (float)L[i].height};
-        if (SDL_RenderCopyF(p->renderer, p->lay_tex[L[i].slot], &src, &dst) != 0) ok = 0;
-    }
+    if (ok) ok = place_layers(p, L, n, vx, inner, height);
     SDL_RenderSetClipRect(p->renderer, NULL);
     if (still && sharp) {                            /* the whole-number picture, stretched into S instead of the window */
         SDL_RenderSetScale(p->renderer, 1.0f, 1.0f);
@@ -1653,13 +1696,32 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
     return 1;
 }
 
-/* The game's own picture into the window: as it is, or (still != NULL) from the still softening targets. */
-static int plain_draw(SegaCDPresentation *p, SDL_Texture *t, const SDL_Rect *still, double phase, int width, int height)
+/* The game's own picture in the middle of the frame; behind the F1 menu the sides stay, dimmed like the rest. */
+static int plain_compose(SegaCDPresentation *p, SDL_Texture *t, int width, int height, int view, int menu)
 {
-    if (still) return still_show(p, still_amount(p, phase), still, width, height);
-    SDL_RenderSetLogicalSize(p->renderer, width, height);
-    return SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255) == 0 && SDL_RenderClear(p->renderer) == 0 &&
-           SDL_RenderCopy(p->renderer, t, NULL, NULL) == 0;
+    SDL_Rect in = {(view - width) / 2, 0, width, height};
+    int ok = SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255) == 0 && SDL_RenderClear(p->renderer) == 0;
+    if (menu && in.x > 0) {
+        LunarLayer L[LUNAR_LAYER_SLOTS];
+        int n = lunar_video_sides(L, LUNAR_LAYER_SLOTS);
+        if (n > 0 && upload_layers(p, L, n)) {
+            place_layers(p, L, n, in.x, width, height);
+            SDL_SetRenderDrawBlendMode(p->renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 130);      /* recomp-ui's own shade */
+            SDL_Rect all = {0, 0, view, height};
+            SDL_RenderFillRect(p->renderer, &all);
+            SDL_SetRenderDrawBlendMode(p->renderer, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
+        }
+    }
+    return ok && SDL_RenderCopy(p->renderer, t, NULL, in.x ? &in : NULL) == 0;
+}
+/* ... into the window: as it is, or (still != NULL) from the still softening targets. */
+static int plain_draw(SegaCDPresentation *p, SDL_Texture *t, const SDL_Rect *still, double phase, int width, int height, int view, int menu)
+{
+    if (still) return still_show(p, still_amount(p, phase), still, view, height);
+    SDL_RenderSetLogicalSize(p->renderer, view, height);
+    return plain_compose(p, t, width, height, view, menu);
 }
 
 int segacd_presentation_present(SegaCDPresentation *presentation,
@@ -1745,13 +1807,14 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
         return 0;
     /* Battles, menus and movies without layers: the same still softening, or the sharpness would jump. */
     SDL_Rect still_at;
-    int still = still_strength(presentation) > 0.0 && still_fit(presentation, width, height, &still_at) &&
-                still_begin(presentation, &still_at, width, height);
+    int view = view_width(presentation, width, height);
+    int still = still_strength(presentation) > 0.0 && still_fit(presentation, view, height, &still_at) &&
+                still_begin(presentation, &still_at, view, height);
     if (still) {
-        if (SDL_RenderCopy(presentation->renderer, frame_texture, NULL, NULL) != 0 ||
+        if (!plain_compose(presentation, frame_texture, width, height, view, ui_open) ||
             !still_end(presentation, presentation->still_prev > 0.002 || presentation->still_now > 0.002)) return 0;
     }
-    if (!plain_draw(presentation, frame_texture, still ? &still_at : NULL, 0.0, width, height)) return 0;
+    if (!plain_draw(presentation, frame_texture, still ? &still_at : NULL, 0.0, width, height, view, ui_open)) return 0;
     uint64_t ready = presentation->running ? SDL_GetPerformanceCounter() : 0;
     uint64_t deadline = 0;
     /* High refresh on, but this is a battle/movie/menu/title picture (no layers): the same
@@ -1778,7 +1841,7 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
     if (rvn) {                       /* same picture on each of the n refreshes, display as the clock */
         set_vsync(presentation, 1);
         for (int k = 0; k < rvn; ++k) {
-            if (k && !plain_draw(presentation, frame_texture, still ? &still_at : NULL, (double)k / rvn, width, height)) break;
+            if (k && !plain_draw(presentation, frame_texture, still ? &still_at : NULL, (double)k / rvn, width, height, view, ui_open)) break;
             chart_present(presentation, 2);
             ++presentation->hr_repeats;
         }
@@ -1797,7 +1860,7 @@ int segacd_presentation_present(SegaCDPresentation *presentation,
         while (presentation_clock_next(&presentation->clock, deadline, guest_period, &at, &phase)) {
             uint64_t now = SDL_GetPerformanceCounter();
             if (now > at && now - at > display_period) continue;
-            if (shown && !plain_draw(presentation, frame_texture, still ? &still_at : NULL, phase, width, height)) break;
+            if (shown && !plain_draw(presentation, frame_texture, still ? &still_at : NULL, phase, width, height, view, ui_open)) break;
             genesis_host_wait_until(at, presentation->frequency);
             chart_present(presentation, 2);
             ++shown; ++presentation->hr_repeats;

@@ -40,7 +40,7 @@ const uint32_t *lunar_video_soft_picture(unsigned width, unsigned height);
 /* One layer of a picture, back to front. Pixels are ARGB, alpha 0 =
  * transparent; they stay unchanged while (slot, version) is unchanged.
  * x/y = top-left in native screen pixels (fractional); clip_w <= 0 = none. */
-#define LUNAR_LAYER_SLOTS 22                  /* planes 4 + sprite groups 8 x 2 + window 2 */
+#define LUNAR_LAYER_SLOTS 30                  /* planes 4 + sprite groups 8 x 2 + window 2 + widescreen sides 2 x 4 */
 typedef struct LunarLayer {
     const uint32_t *pixels;
     int width, height, stride;          /* stride in pixels */
@@ -49,6 +49,11 @@ typedef struct LunarLayer {
     float x, y;
     int clip_x, clip_y, clip_w, clip_h;
 } LunarLayer;
+/* Widescreen (Dec 26, step 4): fill the sides of map screens from the game's own map. x then runs
+ * from -LUNAR_WIDE_SIDE to width + LUNAR_WIDE_SIDE (lunar_wide.h) in the layers below. */
+void lunar_video_set_wide(int on);
+/* Only the sides of the latest frame, for a picture shown without layers (F1 menu open). */
+int lunar_video_sides(LunarLayer *out, int max);
 /* Layers of the latest frame for the picture at phase 0 (previous camera)
  * .. 1 (latest camera). Returns the count, or 0 = present the game's own
  * picture (not a field frame, a cut, a failed check, ...). */

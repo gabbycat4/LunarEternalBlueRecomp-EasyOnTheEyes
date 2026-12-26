@@ -701,3 +701,26 @@ Her report: small flowers at the carnival fence shimmer now and then; perhaps a 
 FIXED: 39 frames where new graphics were written while the picture was drawn: the sprites fell back to unsmoothed for
   that frame (seen here at a battle start: 7 of 7, now 0). Carnival walk identical to before (700 frames, CSV + sprites).
 NEW LOG LINES: [LUNAR-MOMENT] with clock time: late pictures, and 1..6 unsmoothed game frames between smoothed ones.
+
+Step 3 + log lines: built, committed 3fd3730. still2.txt: late pictures sit at state loads, battle starts and menu /
+  movie changes (18 ms), 42-44 ms right at a state load; hardly any while walking.
+
+## Dec 26 2026: STEP 4 (widescreen, the ground at the sides), starts OFF
+4a MEASURED without a window, a robot walking at random from her saves (town, manor, coast, carnival, Blue Spire,
+  forest, cave): 48,000 game frames, 1.86 million side pixels remembered and compared when they scrolled in.
+  - Walking: all visible tiles of both planes = the map, always. Side pixels wrong: 4,061 (0.2 %), all plane B, taken
+    to be moving water / animated tiles that changed in between (not looked at one by one).
+  - The memory changes to the next map only while the screen is black (doors, world map, battles).
+  - The game's own menus and text boxes lie inside the picture; its first / last column and last row stay the map.
+  - Place = scroll + an offset that is fixed per map. While walking the camera in Sub RAM is a step ahead.
+  NOT measured: story scenes, shops, Takkar and later, map changes without a black screen.
+4b / 4c BUILT: game/lunar_wide.c (finds and proves the map), lunar_video.c build_sides / finish_sides (two strips with
+  the middle's treatment), presentation.c view_width (398 x 224 frame; same size and place as before, so black sides
+  = what was there). F1 > Video > Widescreen (settings widescreen=, LUNAR_WIDESCREEN=0/1). F1 menu keeps the sides.
+  Sides are believed only when proven; else the last ones stay (counted). Exit line "widescreen: ... SIDES GONE n".
+  LUNAR_WIDE_CHECK=file.csv with LUNAR_VIDEO_CHECK=file.csv = every frame checked, also the seam.
+TESTED: 12 robot runs with sides: SIDES GONE 0, kept 0, map without sides 0; seam 0.03 % of pixels, rounding only;
+  1.5-2.1 ms a frame there. Off: identical to 3fd3730 (picture, 700-frame walk). NOT tested: her PC, her eyes, 240 Hz.
+  Found on the way: after a load while walking the sides were missing until a stop (camera a step ahead): fixed.
+OPEN: people cut or missing at the old edge (step 5); E = map end, pictures ~/Projects/LunarEB_plan/E-map-end.png,
+  now A (black). Leftover View mode row from Vay (did nothing) removed from the menu.

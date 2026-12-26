@@ -250,3 +250,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   mid-picture; log has [LUNAR-MOMENT] lines with clock time. NOT yet built by the user, NOT COMMITTED.
   OPEN: carnival flowers (plane A, 1-px dots) shimmer now and then: note the clock time, then look at the log.
   NEXT: step 4a (widescreen: measure first).
+
+## Dec 26 2026 - Step 3 committed (3fd3730). STEP 4 built in code: Widescreen (F1 > Video), default OFF
+  Map sides from Word RAM, proven every frame (notes.txt, end). NOT yet built by the user, NOT COMMITTED.
+  Ask her: E (map end: A black / B view stops at the edge). Look for "SIDES GONE" in the log: must be 0.
+  New files: game/lunar_wide.c, game/lunar_wide.h. Backups work/before-step4/. NEXT: step 5 (people at the sides).

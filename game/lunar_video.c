@@ -39,6 +39,7 @@
  * in-between picture's map will look like at phase 0.
  */
 #include "lunar_video.h"
+#include "lunar_wide.h"
 #include "video/genesis_dac.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,6 +71,8 @@ static unsigned long long s_w320, s_w320_exact, s_w320_raster, s_w256, s_w256_ex
 #define VM 16                                 /* margin: 2 px a frame + steady-camera lag up to 12 px */
 #define LW (VV_W + 2 * VM)
 #define LH (VV_H + 2 * VM)
+#define SO 16                                 /* widescreen strips reach 16 px into the picture (same neighbours for the pattern test) */
+#define SW (LUNAR_WIDE_SIDE + VM + SO)
 typedef struct {
     uint8_t  a[VV_H][VV_W], b[VV_H][VV_W], s[VV_H][VV_W], so[VV_H][VV_W], sh[VV_H][VV_W];
     uint8_t  bd[VV_H];
@@ -99,6 +102,9 @@ typedef struct {
     int      gn, gdx[VG], gdy[VG], grank[VG], gorder[VG], glide_ok, ganch[VG];
     int      lay_ok, lay_D, lay_Dy, lay_DA, lay_DAy, lay_w, lay_h, clip[4], aclip[4], nonempty[8];
     uint64_t serial;                           /* version of these layers */
+    /* Widescreen: two strips of the map, left and right of the picture, SO px into it; the four
+     * plane layers B0 A0 B2 A2 of each, treated like the middle (fine patterns, floors). */
+    uint32_t side[2][4][LH * SW]; int side_ok, side_full[2][4];
     double   g[4];                             /* steady camera: x0, x slope, y0, y slope */
     double   pg[4];                            /* the party's share of it (Dec 6 party follow) */
     uint32_t soft[GVDP_MAX_HEIGHT][GVDP_MAX_WIDTH];
@@ -674,6 +680,96 @@ static void soften_layer(uint32_t *px, int W, int H, int stride, int alpha_layer
         }
     }
 }
+/* WIDESCREEN SIDES. Believed only when every tile of the picture is the map's, or a menu lies
+ * inside it with the picture's edge still the map's (lunar_wide.c). Measured over 48,000 frames
+ * in 8 places: true for every map picture that is not black; the memory changes to the next map
+ * only on black. If it ever is not, the last sides are kept for that frame and counted. */
+static int s_wide, s_side_seen;
+static const SegaCDMachine *s_mach;
+static unsigned long long s_side_frames, s_side_held, s_side_gone, s_seam_px, s_seam_bad, s_seam_first;
+static unsigned long long s_side_none;
+static double s_side_ms, s_side_ms_max, s_side_t;
+static unsigned long long s_seam_l[4]; static int s_side_exact;
+void lunar_video_set_wide(int on) { s_wide = on != 0; }
+static void soften_layer(uint32_t *px, int W, int H, int stride, int alpha_layer, unsigned a);
+static unsigned soften_amount(int level);
+static void build_sides(const VVFrame *f, const uint32_t *pal)
+{
+    LunarWideFrame w;
+    const GVDP *v = &f->vdp;
+    int H = f->height, dark = 1;
+    BO->side_ok = 0;
+    if (!s_wide || !s_mach) { s_side_seen = 0; return; }
+    if (lunar_wide_find(v, s_mach->devices.word, s_mach->devices.prg, f->width, H, &w) < LUNAR_WIDE_COVERED) {
+        if (v->reg[1] & 0x40u) for (int i = 0; i < 64 && dark; ++i) dark = (v->cram[i] & 0x1FFu) == 0;
+        if (s_side_seen && !dark && w.state == LUNAR_WIDE_DIFFERENT && s_side_held < 1000000) {
+            memcpy(BO->side, s_out[s_bi ^ 1].side, sizeof BO->side); memcpy(BO->side_full, s_out[s_bi ^ 1].side_full, sizeof BO->side_full);
+            BO->side_ok = 1; ++s_side_held;
+        } else { s_side_gone += s_side_seen && !dark; s_side_seen = 0; s_side_none += !dark && w.state == LUNAR_WIDE_DIFFERENT; }
+        return;
+    }
+    static uint8_t px[2][LH * SW];
+    double t0 = now_ms();
+    int h = H + 2 * VM;
+    for (int s = 0; s < 2; ++s) {
+        int x = w.x + (s ? f->width - SO : -LUNAR_WIDE_SIDE - VM), y = w.y - VM;
+        for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, x, y, SW, h, px[p], SW);
+        uint32_t *B0 = BO->side[s][0], *A0 = BO->side[s][1], *B2 = BO->side[s][2], *A2 = BO->side[s][3];
+        uint32_t back = argb(pal, v->reg[7] & 63u);
+        int full[4] = {1, 0, 0, 0};
+        for (int j = 0; j < h; ++j) for (int i = 0; i < SW; ++i) {
+            int k = j * SW + i, X = x + i, in = X >= 0 && X < w.map_w && y + j >= 0 && y + j < w.map_h;
+            unsigned a = px[1][k], b = px[0][k];
+            uint32_t cb = (b & 64u) ? argb(pal, b) : in ? back : 0xFF000000u, ca = (a & 64u) ? argb(pal, a) : 0;   /* beyond the map: black */
+            B0[k] = cb; B2[k] = (b & 0xC0u) == 0xC0u ? cb : 0;
+            A0[k] = (a & 128u) ? 0 : ca; A2[k] = (a & 128u) ? ca : 0;
+            full[1] |= A0[k] != 0; full[2] |= B2[k] != 0; full[3] |= A2[k] != 0;
+        }
+        memcpy(BO->side_full[s], full, sizeof full);
+        /* The middle's own margins (seen when the steady camera trails) get the true map too. */
+        uint32_t *mid[4] = {s_B0, s_A0, s_B2, s_A2};
+        for (int l = 0; l < 4; ++l) for (int j = 0; j < h; ++j)
+            memcpy(&mid[l][j * LW + (s ? f->width + VM : 0)], &BO->side[s][l][j * SW + (s ? SO : LUNAR_WIDE_SIDE)], VM * sizeof(uint32_t));
+    }
+    for (int e = 0; e < 2; ++e) {                    /* and above / below the picture */
+        static uint8_t row[2][VM * VV_W];
+        int y0 = e ? H : -VM;
+        for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, w.x, w.y + y0, f->width, VM, row[p], VV_W);
+        for (int j = 0; j < VM; ++j) for (int x = 0; x < f->width; ++x) {
+            int l = (y0 + j + VM) * LW + x + VM, in = w.y + y0 + j >= 0 && w.y + y0 + j < w.map_h;
+            unsigned a = row[1][j * VV_W + x], b = row[0][j * VV_W + x];
+            uint32_t cb = (b & 64u) ? argb(pal, b) : in ? argb(pal, v->reg[7] & 63u) : 0xFF000000u, ca = (a & 64u) ? argb(pal, a) : 0;
+            s_B0[l] = cb; s_B2[l] = (b & 0xC0u) == 0xC0u ? cb : 0;
+            s_A0[l] = (a & 128u) ? 0 : ca; s_A2[l] = (a & 128u) ? ca : 0;
+        }
+    }
+    s_nonempty[1] |= BO->side_full[0][1] | BO->side_full[1][1]; s_nonempty[4] |= BO->side_full[0][3] | BO->side_full[1][3];
+    s_side_ms += s_side_t = now_ms() - t0;
+    BO->side_ok = 2; s_side_seen = 1; s_side_exact = w.state == LUNAR_WIDE_EXACT; ++s_side_frames;
+}
+/* Second half, after the middle's fine patterns and floors: the same for the strips. */
+static void finish_sides(const VVFrame *f)
+{
+    if (BO->side_ok != 2) return;                    /* none, or the last ones kept */
+    int H = f->height, h = H + 2 * VM;
+    double t0 = now_ms();
+    BO->side_ok = 1;
+    for (int s = 0; s < 2; ++s) {
+        uint32_t *B0 = BO->side[s][0], *A0 = BO->side[s][1], *B2 = BO->side[s][2], *A2 = BO->side[s][3];
+        if (s_dither > 0) { blend_layer(B0, SW, h, SW, 0); blend_layer(A0, SW, h, SW, 1); blend_layer(B2, SW, h, SW, 1); blend_layer(A2, SW, h, SW, 1); }
+        if (s_soften > 0) { soften_layer(B0, SW, h, SW, 0, soften_amount(s_soften)); soften_layer(B2, SW, h, SW, 1, soften_amount(s_soften)); }
+    }
+    if (s_csv && s_side_exact) {     /* check mode: the strips' overlap must be the middle's own pixels */
+        const uint32_t *mid[4] = {s_B0, s_A0, s_B2, s_A2};
+        for (int s = 0; s < 2; ++s) for (int p = 0; p < 4; ++p) for (int y = 0; y < H; ++y) for (int i = 0; i < SO - 6; ++i) {
+            int x = s ? f->width - 1 - i : i, si = s ? x - f->width + SO : x + LUNAR_WIDE_SIDE + VM;
+            ++s_seam_px;
+            if (BO->side[s][p][(y + VM) * SW + si] != mid[p][(y + VM) * LW + x + VM]) { ++s_seam_bad; ++s_seam_l[p]; if (!s_seam_first) s_seam_first = s_mach->frames; }
+        }
+    }
+    double ms = now_ms() - t0; s_side_ms += ms; if (ms + s_side_t > s_side_ms_max) s_side_ms_max = ms + s_side_t;
+}
+
 static void soften_layers(int W, int H)
 {
     if (s_soften < 0) {
@@ -888,7 +984,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
     int W = f->width, H = f->height, ok = 0, D = 0, Dy = 0, cut = 0;
     unsigned long long d0 = 0, cmp = 0, bad = 0;
     double t0 = now_ms(), ms = 0;
-    s_lay_ok = 0;
+    s_lay_ok = 0; BO->side_ok = 0;
     (void)mask;   /* Dec 5: no longer a gate - the pixel check below is the real test (battle1: 236 of
                    * 387 register-change frames were pixel-identical and were held for nothing) */
     if (field_eligible(v, W, H)) {
@@ -988,8 +1084,10 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
                     fprintf(stderr, "[LUNAR-VIDEO] game frame %llu: sprites not smoothed (%llu px differ)\n", frame, dg);
             } else s_pspr_ok = 0;
             if (ok) hist_push(W, H); else hist_clear();
+            if (ok) build_sides(f, pal);
             if (ok) blend_layers(W, H);                     /* after the checks: exact layers first */
             if (ok) soften_layers(W, H);                    /* after the fine-pattern blending */
+            if (ok) finish_sides(f);
         }
         if (!ok) steady_reset();
         ++s_l_frames; s_l_ok += ok; s_l_check_fail += !ok; s_l_cuts += cut;
@@ -1086,6 +1184,7 @@ int lunar_video_install(SegaCDMachine *m, int layers)
     const char *path = getenv("LUNAR_VIDEO_CHECK");
     int check = path && *path;
     s_layers_on = layers || check;
+    if (check && lunar_wide_check_on()) s_wide = 1;
     if (!s_layers_on) return 1;
     s_f = (VVFrame *)calloc(1, sizeof *s_f);
     if (!s_f) return 0;
@@ -1106,7 +1205,7 @@ void lunar_video_frame(const SegaCDMachine *m)
 {
     VVFrame *f = s_f;
     if (!f) return;
-    s_built = 1;
+    s_built = 1; s_mach = m; BO->side_ok = 0;
     if (!f->complete || f->bad || f->rows != f->height || f->height > VV_H) { ++s_skipped; f->complete = 0; s_lay_ok = 0; s_prev_ok = 0; s_pspr_ok = 0; s_glide_ok = 0; s_soft_ok = 0; return; }
     f->complete = 0;
     const GVDP *v = &f->vdp;
@@ -1164,6 +1263,7 @@ void lunar_video_frame(const SegaCDMachine *m)
     }
     char cols[256];
     layers_frame(f, mask, cols, sizeof cols, (unsigned long long)m->frames);
+    lunar_wide_check(m, v, f->width, f->height, s_lay_ok, &s_rows.a[0][0], &s_rows.b[0][0], VV_W);
     soft_picture(f);
     fprintf(s_csv, "%llu,%d,%d,%u,%u,%d,%u,%llu%s\n", (unsigned long long)m->frames, f->width, f->height,
             (unsigned)(v->reg[11] & 3u), logmask, first, diff_rows, diff_px, cols);
@@ -1174,10 +1274,13 @@ void lunar_video_frame(const SegaCDMachine *m)
 
 void lunar_video_close(void)
 {
+    lunar_wide_close();
     if (s_slog) { fclose(s_slog); s_slog = NULL; }
     if (s_l_frames)
         fprintf(stderr, "[LUNAR-VIDEO] layered frames %llu of %llu field frames; accepted with VRAM written mid-frame %llu\n",
                 s_l_ok, s_l_frames, s_l_vram_accept);
+    if (s_wide) fprintf(stderr, "[LUNAR-VIDEO] widescreen: sides from the map in %llu frames, last sides kept in %llu, SIDES GONE %llu, map in memory but not in the picture %llu; %.2f ms a frame (max %.2f)\n", s_side_frames, s_side_held, s_side_gone, s_side_none, s_side_frames ? s_side_ms / (double)s_side_frames : 0.0, s_side_ms_max);
+    if (s_seam_px) fprintf(stderr, "[LUNAR-VIDEO] widescreen seam: %llu of %llu px differ (B0 %llu A0 %llu B2 %llu A2 %llu, first at frame %llu)\n", s_seam_bad, s_seam_px, s_seam_l[0], s_seam_l[1], s_seam_l[2], s_seam_l[3], s_seam_first);
     if (!s_csv) {
         if (s_dither_frames)
             fprintf(stderr, "[LUNAR-VIDEO] dither blending: %llu px per layered frame, of them see-through %llu (avg over %llu frames)\n",
@@ -1243,6 +1346,26 @@ static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, do
     return k;
 }
 
+/* One plane layer (0 B0, 1 A0, 2 B2, 3 A2) of both strips; each shows only beside the picture. */
+static int put_sides(LunarLayer *out, int k, int plane, double dx, double dy)
+{
+    if (!BO->side_ok) return k;
+    for (int s = 0; s < 2; ++s) {
+        int clip[4] = {s ? s_lay_w : -LUNAR_WIDE_SIDE, 0, LUNAR_WIDE_SIDE, s_lay_h};
+        if (!BO->side_full[s][plane]) continue;
+        put_layer(&out[k++], 22u + (unsigned)(s * 4 + plane), BO->side[s][plane], SW, s_lay_h + 2 * VM, SW,
+                  (s ? s_lay_w - SO : -LUNAR_WIDE_SIDE - VM) + dx, -VM + dy, clip);
+    }
+    return k;
+}
+int lunar_video_sides(LunarLayer *out, int max)
+{
+    int k = 0;
+    if (!s_layers_on || !s_lay_ok || max < LUNAR_LAYER_SLOTS) return 0;
+    for (int p = 0; p < 4; ++p) k = put_sides(out, k, p, BO->g[0] + BO->g[1], BO->g[2] + BO->g[3]);
+    return k;
+}
+
 int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int height)
 {
     if (!s_layers_on || !s_lay_ok || max < LUNAR_LAYER_SLOTS || width != s_lay_w || height != s_lay_h) return 0;
@@ -1255,10 +1378,12 @@ int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int he
     double mx = -VM + s_lay_D * q + gx, my = -VM + s_lay_Dy * q + gy;
     double ax = -VM + s_lay_DA * q + gx, ay = -VM + s_lay_DAy * q + gy;   /* plane A (Lunar: = map) */
     int W = s_lay_w + 2 * VM, H = s_lay_h + 2 * VM, k = 0;
+    k = put_sides(out, k, 0, mx + VM, my + VM); k = put_sides(out, k, 1, mx + VM, my + VM);
     put_layer(&out[k++], 0, s_B0, W, H, LW, mx, my, s_clip);
     if (s_nonempty[1]) put_layer(&out[k++], 1, s_A0, W, H, LW, ax, ay, s_aclip);
     if (s_nonempty[6]) put_layer(&out[k++], 20, s_W0, s_lay_w, s_lay_h, VV_W, 0, 0, NULL);
     k = put_sprites(out, k, 0, q, gx, gy, px, py);
+    k = put_sides(out, k, 2, mx + VM, my + VM); k = put_sides(out, k, 3, mx + VM, my + VM);
     put_layer(&out[k++], 2, s_B2, W, H, LW, mx, my, s_clip);
     if (s_nonempty[4]) put_layer(&out[k++], 3, s_A2, W, H, LW, ax, ay, s_aclip);
     if (s_nonempty[7]) put_layer(&out[k++], 21, s_W2, s_lay_w, s_lay_h, VV_W, 0, 0, NULL);
@@ -1300,7 +1425,7 @@ void lunar_video_set_options(int layers, int dither, int glide)
 /* A save-state load (lunar_state.c): no in-betweens, glide or previous-frame memory across it. */
 void lunar_video_cut(void)
 {
-    s_prev_ok = 0; s_pspr_ok = 0; memset(s_st, 0, sizeof s_st); hist_clear();
+    s_prev_ok = 0; s_pspr_ok = 0; memset(s_st, 0, sizeof s_st); hist_clear(); lunar_wide_forget();
     for (int b = 0; b < 2; ++b) { s_out[b].lay_ok = 0; s_out[b].glide_ok = 0; s_out[b].soft_ok = 0; memset(s_out[b].g, 0, sizeof s_out[b].g); }
     if (s_f) { s_f->complete = 0; s_f->rows = 0; }
 }
