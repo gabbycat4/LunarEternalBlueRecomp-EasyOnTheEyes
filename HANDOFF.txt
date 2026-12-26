@@ -226,3 +226,11 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 ## Dec 7 - Silver Star plan written: ~/Projects/lunarsilverstarrecomp.txt (Phase 0 facts measured,
   carry-over list, risks, condensed technical lessons from this project). tools/vdp_planes.py
   added (plane A/B decoder for --dump folders; commit it with the next commit).
+
+## Dec 26 2026 - NEW FEATURES PLAN (~/Projects/LunarEternalBlue_NewFeatures_plan.txt), STEP 1 built in code
+  Save states: dates, undo slot, green/yellow, F5 + a short note over the picture. Automatic tests PASS on
+  Claude's test machine; NOT yet built or seen by the user. Backups work/before-step1/ (with the old program
+  and her two states, which this build refuses until step 2). NOT COMMITTED.
+  Build:  cd ~/Projects/LunarEternalBlueRecomp; and cmake --build build/native
+  Tests:  bash tools/lunar_state_undo_test.sh   (also lunar_state_test.sh, lunar_state_restart_test.sh)
+  NEXT: user looks, commits; then step 2 (states that load in the next build; answer A = yes).

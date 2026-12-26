@@ -149,6 +149,11 @@ static void visibility_changed(void *context, int open) {
         ui->callbacks.visibility_changed(ui->callbacks.context, open);
 }
 
+static int value_look(void *context, const RecompRuntimeUiItem *item) {
+    SegaCDPresentationUI *ui = (SegaCDPresentationUI *)context;
+    return ui->callbacks.value_look ? ui->callbacks.value_look(ui->callbacks.context, item) : 0;
+}
+
 SegaCDPresentationUI *segacd_presentation_ui_create(
     const SegaCDPresentationUIConfig *config) {
     SegaCDPresentationUI *ui;
@@ -197,6 +202,7 @@ SegaCDPresentationUI *segacd_presentation_ui_create(
     standard.menu.callbacks.is_enabled = is_enabled;
     standard.menu.callbacks.save = save_settings;
     standard.menu.callbacks.visibility_changed = visibility_changed;
+    standard.menu.callbacks.value_look = value_look;     /* patches/recomp-ui-value-look.patch */
     standard.features = RECOMP_RUNTIME_UI_STANDARD_FULLSCREEN |
                         RECOMP_RUNTIME_UI_STANDARD_WINDOW_SCALE |
                         RECOMP_RUNTIME_UI_STANDARD_LINEAR_FILTER |

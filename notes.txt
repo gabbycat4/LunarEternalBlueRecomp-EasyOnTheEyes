@@ -622,3 +622,26 @@ Dec 6 23:55: Windows build prep (UNTESTED on Windows): game/lunar_compat.h (mkdi
   only for non-MSVC (MSVC warning: fast-forward sound needs GCC). README "Building on Windows
   (untested)": MSYS2 UCRT64 (gcc, cmake, ninja, SDL2, python), same generate steps, DLLs via ldd.
   Linux syntax unchanged (gcc -fsyntax-only). Backups work/before-windows/.
+
+## Dec 26 2026: new features plan, STEP 1 (save states: dates, undo, colours, F5)
+Plan: ~/Projects/LunarEternalBlue_NewFeatures_plan.txt. Backups: work/before-step1/ (code, the old
+  program LunarRecomp, both save states, lunar.brm, settings).
+lunar_slots.c: slot 10 = "undo" (states/lunar_state_undo.bin). A load reads the slot, captures the game as
+  it is, restores, and only after success writes the capture to the undo file. Loading undo swaps the two.
+  Labels "3  Dec 18 05:57" / "3  empty" from the file's time, refilled when the menu opens and after a write.
+presentation.c: F5 = save into the chosen slot (undo chosen: slot 1). A note over the picture for 2 s
+  ("State 3 saved"), because the window title can't be seen in full screen. All defaults in one table
+  (lunar_usual_settings); green = usual, yellow = changed, grey = empty / no effect now (Gentle start without
+  Steady camera, Smooth scaling with Pixel-perfect size).
+recomp-ui: patches/recomp-ui-value-look.patch (value_look callback + note drawing), applied by CMake when it
+  fetches the library (CMakeLists.txt FetchContent PATCH_COMMAND), also over an existing build folder.
+Test scripts: lunar_state_test.sh and lunar_state_restart_test.sh still named Vay's save file, so they could
+  not run here. Now Lunar's own save + buttons (tools/lunar_test_route.sh: opening, loading, field, battle).
+  New: tools/lunar_state_undo_test.sh. The game runs without a window on Claude's test machine (~100 fps).
+TESTED there (gcc 11, -O1): self-test 5 points, restart test 2 points, undo test 3 points (opening, loading ->
+  field, walking -> battle): all PASS. Real window on a virtual screen: F5, note, dates, load, undo, undo
+  again, colours; note also seen on the 240 Hz path (software drawing, so smoothness NOT judged).
+  NOT tested: gabbycat4's own build, full screen, her eyes.
+MEASURED FOR STEP 2: with only the fingerprint check removed (scratch copy, not in the project), states saved
+  by the OLD program and loaded by the step 1 program replayed with every picture, all memory and the sound
+  identical (frame 1500 + 300, frame 5100 + 400). Her two old states have the same section sizes as new ones.

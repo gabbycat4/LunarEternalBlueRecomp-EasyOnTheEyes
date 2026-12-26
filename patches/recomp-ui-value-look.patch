@@ -1,0 +1,62 @@
+diff --git a/src/common/recomp_runtime_ui.c b/src/common/recomp_runtime_ui.c
+index 8d4745b..b2541e3 100644
+--- a/src/common/recomp_runtime_ui.c
++++ b/src/common/recomp_runtime_ui.c
+@@ -398,6 +398,16 @@ static int text_width(const char *text, int scale) {
+     return count * 6 * scale;
+ }
+ 
++int recomp_runtime_ui_note_argb8888(void *pixels, int max_width, int height,
++                                    int pitch, const char *text) {
++    int w = text_width(text, 1) + 7;
++    if (w > max_width) w = max_width;
++    rect(pixels, max_width, height, pitch, 0, 0, w, height, 0x101828, 255);
++    draw_text(pixels, max_width, height, pitch, 4, (height - 7) / 2, 1,
++              0xC8D0E0, text, w - 2);
++    return w;
++}
++
+ static void item_value(RecompRuntimeUi *ui, const RecompRuntimeUiItem *item,
+                        char *out, size_t out_size) {
+     if (item->type == RECOMP_RUNTIME_UI_ACTION) {
+@@ -511,9 +521,13 @@ void recomp_runtime_ui_render_argb8888(RecompRuntimeUi *ui, void *pixels,
+             int value_w = text_width(value, scale);
+             draw_text(pixels,width,height,pitch,panel_x+pad,y,scale,color,
+                       item->label,panel_x+panel_w-pad-value_w-8*scale);
++            static const uint32_t look_color[4] = {0, 0x90E090, 0xFFD24D, 0x606878};
++            int look = ui->config.callbacks.value_look
++                ? ui->config.callbacks.value_look(ui->config.callbacks.context, item) : 0;
++            uint32_t value_color = index == selection && enabled ? accent : color;
++            if (look >= 1 && look <= 3) value_color = look_color[look];
+             draw_text(pixels,width,height,pitch,panel_x+panel_w-pad-value_w,y,
+-                      scale,index == selection && enabled ? accent : color,
+-                      value,panel_x+panel_w-pad);
++                      scale,value_color,value,panel_x+panel_w-pad);
+         }
+     }
+ 
+diff --git a/src/recomp_runtime_ui.h b/src/recomp_runtime_ui.h
+index b62df55..1f93708 100644
+--- a/src/recomp_runtime_ui.h
++++ b/src/recomp_runtime_ui.h
+@@ -117,8 +117,20 @@ typedef struct RecompRuntimeUiCallbacks {
+                     size_t buf_size);
+     int (*set_text)(void *context, const RecompRuntimeUiItem *item,
+                     const char *value);
++    /*
++     * Optional: colour of a row's value. 0 = as before, 1 = the usual value
++     * (green), 2 = changed (yellow), 3 = does nothing now (grey). NULL = 0.
++     */
++    int (*value_look)(void *context, const RecompRuntimeUiItem *item);
+ } RecompRuntimeUiCallbacks;
+ 
++/*
++ * One line of text on a dark box in the menu's font, for a short message over
++ * the picture. Fills max_width x height pixels and returns the width used.
++ */
++int recomp_runtime_ui_note_argb8888(void *pixels, int max_width, int height,
++                                    int pitch, const char *text);
++
+ typedef struct RecompRuntimeUiConfig {
+     const char *title;
+     const char *subtitle;

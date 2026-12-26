@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "lunar_compat.h"
 #include <sys/types.h>
 
@@ -27,8 +28,9 @@ static char s_note[160]; static int s_note_code;   /* finished write not yet rep
 
 static int slot_path(int slot, char *out, size_t n)
 {
-    if (!s_ready || slot < 1 || slot > LUNAR_SLOTS) return 0;
-    int k = snprintf(out, n, "%s/lunar_state_%d.bin", s_dir, slot);
+    if (!s_ready || slot < 1 || slot > LUNAR_SLOT_UNDO) return 0;
+    int k = slot == LUNAR_SLOT_UNDO ? snprintf(out, n, "%s/lunar_state_undo.bin", s_dir)
+                                    : snprintf(out, n, "%s/lunar_state_%d.bin", s_dir, slot);
     return k > 0 && (size_t)k < n;
 }
 
@@ -56,8 +58,32 @@ int lunar_slots_exists(int slot)
     return slot_path(slot, p, sizeof p) && stat(p, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size > 0;
 }
 
+void lunar_slots_label(int slot, char *out, size_t n)
+{
+    char p[4200], name[16], when[32] = "empty"; struct stat sb;
+    if (slot == LUNAR_SLOT_UNDO) snprintf(name, sizeof name, "undo");
+    else snprintf(name, sizeof name, "%d", slot);
+    if (slot_path(slot, p, sizeof p) && stat(p, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size > 0) {
+        time_t t = sb.st_mtime;
+        const struct tm *tm = localtime(&t);
+        if (!tm || !strftime(when, sizeof when, "%b %d %H:%M", tm)) snprintf(when, sizeof when, "saved");
+    }
+    snprintf(out, n, "%s  %s", name, when);
+}
+static unsigned s_revision;
+unsigned lunar_slots_revision(void) { return s_revision; }
+
 void lunar_slots_message(LunarSlotResult r, int slot, int saving, char *out, size_t n)
 {
+    if (slot == LUNAR_SLOT_UNDO) {
+        snprintf(out, n, "%s", r == LUNAR_SLOT_OK ? "Undone: back to before the load" :
+                 r == LUNAR_SLOT_EMPTY ? "Nothing to undo yet" :
+                 r == LUNAR_SLOT_FOREIGN ? "Undo was made by another version" :
+                 r == LUNAR_SLOT_DAMAGED ? "The undo state is damaged" :
+                 r == LUNAR_SLOT_BUSY ? "Not now, try again" :
+                 saving ? "Could not keep the undo state" : "Could not load the undo state");
+        return;
+    }
     switch (r) {
     case LUNAR_SLOT_OK:      snprintf(out, n, saving ? "State %d saved" : "State %d loaded", slot); break;
     case LUNAR_SLOT_SAVING:  snprintf(out, n, "Saving state %d...", slot); break;
@@ -85,8 +111,11 @@ static void collect(int wait)
     SDL_WaitThread(w.thread, NULL);
     w.thread = NULL;
     free(w.blob); w.blob = NULL;
-    lunar_slots_message(w.ok ? LUNAR_SLOT_OK : LUNAR_SLOT_FAILED, w.slot, 1, s_note, sizeof s_note);
-    s_note_code = w.ok ? 1 : -1;
+    ++s_revision;
+    if (!(w.ok && w.slot == LUNAR_SLOT_UNDO)) {      /* the undo file is written silently */
+        lunar_slots_message(w.ok ? LUNAR_SLOT_OK : LUNAR_SLOT_FAILED, w.slot, 1, s_note, sizeof s_note);
+        s_note_code = w.ok ? 1 : -1;
+    }
     if (!w.ok) fprintf(stderr, "[LUNAR-SLOTS] write failed: %s\n", w.path);
 }
 
@@ -101,11 +130,22 @@ int lunar_slots_poll(char *out, size_t n)
 
 void lunar_slots_shutdown(void) { collect(1); }
 
+/* Hand a captured state (malloc'd, taken over here) to the background writer. */
+static LunarSlotResult store_blob(int slot, uint8_t *blob, size_t bytes)
+{
+    collect(1);                                    /* one write at a time */
+    if (!slot_path(slot, w.path, sizeof w.path)) { free(blob); return LUNAR_SLOT_FAILED; }
+    w.blob = blob; w.bytes = bytes; w.slot = slot; w.ok = 0;
+    SDL_AtomicSet(&w.done, 0);
+    w.thread = SDL_CreateThread(writer, "lunar-state-write", NULL);
+    if (!w.thread) { writer(NULL); free(w.blob); w.blob = NULL; ++s_revision;   /* no thread: write now */
+        return w.ok ? LUNAR_SLOT_OK : LUNAR_SLOT_FAILED; }
+    return LUNAR_SLOT_SAVING;
+}
+
 LunarSlotResult lunar_slots_save(const SegaCDMachine *m, int slot)
 {
-    char path[4200];
-    if (!slot_path(slot, path, sizeof path)) return LUNAR_SLOT_FAILED;
-    collect(1);                                    /* one write at a time */
+    if (!s_ready || slot < 1 || slot > LUNAR_SLOTS) return LUNAR_SLOT_FAILED;   /* "undo" is made by itself */
     if (lunar_mkdir(s_dir, 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "[LUNAR-SLOTS] cannot create %s: %s\n", s_dir, strerror(errno));
         return LUNAR_SLOT_FAILED;
@@ -114,13 +154,7 @@ LunarSlotResult lunar_slots_save(const SegaCDMachine *m, int slot)
     LunarStateResult r = lunar_state_capture(m, &blob, &bytes);
     if (r == LUNAR_STATE_BUSY) return LUNAR_SLOT_BUSY;
     if (r != LUNAR_STATE_OK) return LUNAR_SLOT_FAILED;
-    snprintf(w.path, sizeof w.path, "%s", path);
-    w.blob = blob; w.bytes = bytes; w.slot = slot; w.ok = 0;
-    SDL_AtomicSet(&w.done, 0);
-    w.thread = SDL_CreateThread(writer, "lunar-state-write", NULL);
-    if (!w.thread) { writer(NULL); w.thread = NULL; free(w.blob); w.blob = NULL;   /* no thread: write now */
-        return w.ok ? LUNAR_SLOT_OK : LUNAR_SLOT_FAILED; }
-    return LUNAR_SLOT_SAVING;
+    return store_blob(slot, blob, bytes);
 }
 
 /* Whole file into memory. EMPTY when missing. */
@@ -151,10 +185,21 @@ LunarSlotResult lunar_slots_load(SegaCDMachine *m, int slot)
     uint8_t *blob = NULL; size_t bytes = 0;
     LunarSlotResult res = read_slot(slot, &blob, &bytes);
     if (res != LUNAR_SLOT_OK) return res;
-    LunarStateResult r = lunar_state_restore(m, blob, bytes);
+    /* Undo: the chosen state is already in memory, so "undo" can be loaded and replaced at once.
+     * The game as it is now goes to the undo file only after the load has worked. */
+    uint8_t *now = NULL; size_t now_bytes = 0;
+    LunarStateResult r = lunar_state_capture(m, &now, &now_bytes);
+    if (r == LUNAR_STATE_OK) {
+        r = lunar_state_restore(m, blob, bytes);
+        if (r == LUNAR_STATE_ERROR) (void)lunar_state_restore(m, now, now_bytes);   /* never stay half loaded */
+    }
     free(blob);
+    if (r != LUNAR_STATE_OK) free(now);
     switch (r) {
-    case LUNAR_STATE_OK:      return LUNAR_SLOT_OK;
+    case LUNAR_STATE_OK:
+        if (store_blob(LUNAR_SLOT_UNDO, now, now_bytes) == LUNAR_SLOT_FAILED)
+            fprintf(stderr, "[LUNAR-SLOTS] the undo state could not be written\n");
+        return LUNAR_SLOT_OK;
     case LUNAR_STATE_FOREIGN: return LUNAR_SLOT_FOREIGN;
     case LUNAR_STATE_DAMAGED: return LUNAR_SLOT_DAMAGED;
     case LUNAR_STATE_BUSY:    return LUNAR_SLOT_BUSY;
@@ -173,8 +218,62 @@ static struct {
     RecRow *rows;
 } t;
 
+/* ---- undo test: 1 = running through its steps (see lunar_slots.h) */
+static uint8_t *undo_file(int slot, size_t *n)      /* a slot's bytes once its write is finished */
+{
+    uint8_t *b = NULL;
+    collect(1);
+    return read_slot(slot, &b, n) == LUNAR_SLOT_OK ? b : NULL;
+}
+static int undo_check(const char *what, const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
+{
+    int ok = a && b && an == bn && !memcmp(a, b, an);
+    fprintf(stderr, "[LUNAR-SLOTS]   %s: %s\n", what, ok ? "ok" : "DIFFERS");
+    return ok;
+}
+static int test_undo_frame(SegaCDMachine *m)
+{
+    if (m->frames == t.at) return lunar_slots_save(m, t.slot) == LUNAR_SLOT_SAVING ? 0 : -1;
+    if (m->frames != t.at + t.span) return 0;
+    static uint8_t bram[SEGACD_BACKUP_BYTES];
+    size_t an = 0, bn = 0, n = 0; uint8_t *a = undo_file(t.slot, &an), *b = NULL, *x; int ok = 1;
+    int spare = t.slot == LUNAR_SLOTS ? 1 : t.slot + 1; char path[4200];
+    m->devices.backup[SEGACD_BACKUP_BYTES - 1] ^= 0x5A;     /* an in-game save made after the state */
+    memcpy(bram, m->devices.backup, sizeof bram);
+    if (!a || lunar_state_capture(m, &b, &bn) != LUNAR_STATE_OK) return -1;
+    #define NOW(what, p, pn) do { x = NULL; ok &= lunar_state_capture(m, &x, &n) == LUNAR_STATE_OK && undo_check(what, x, n, p, pn); free(x); } while (0)
+    #define UNDOFILE(what, p, pn) do { x = undo_file(LUNAR_SLOT_UNDO, &n); ok &= undo_check(what, x, n, p, pn); free(x); } while (0)
+    ok &= lunar_slots_load(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_EMPTY; NOW("empty undo changes nothing", b, bn);
+    ok &= slot_path(spare, path, sizeof path);
+    a[an - 1] ^= 1; ok &= segacd_atomic_file_store(path, a, an) != 0; a[an - 1] ^= 1;
+    ok &= lunar_slots_load(m, spare) == LUNAR_SLOT_DAMAGED; NOW("damaged state changes nothing", b, bn);
+    ok &= !lunar_slots_exists(LUNAR_SLOT_UNDO);
+    ok &= lunar_slots_load(m, t.slot) == LUNAR_SLOT_OK; NOW("load", a, an); UNDOFILE("undo file = before the load", b, bn);
+    ok &= lunar_slots_load(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_OK; NOW("undo", b, bn); UNDOFILE("undo file = the undone load", a, an);
+    ok &= lunar_slots_load(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_OK; NOW("undo again", a, an); UNDOFILE("undo file swapped back", b, bn);
+    ok &= lunar_slots_save(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_FAILED;
+    ok &= undo_check("in-game saves untouched", bram, sizeof bram, m->devices.backup, sizeof bram);
+    x = undo_file(t.slot, &n); ok &= undo_check("the slot itself untouched", x, n, a, an); free(x);
+    #undef NOW
+    #undef UNDOFILE
+    for (int s = 1; s <= LUNAR_SLOT_UNDO; ++s) { char l[64]; lunar_slots_label(s, l, sizeof l); fprintf(stderr, "[LUNAR-SLOTS]   label: %s\n", l); }
+    free(a); free(b);
+    fprintf(stderr, "[LUNAR-SLOTS] undo test (frames %llu and %llu): %s\n", (unsigned long long)t.at,
+            (unsigned long long)(t.at + t.span), ok ? "PASS" : "FAIL");
+    return ok ? 1 : -1;
+}
+
 int lunar_slots_test_init(int headless)
 {
+    const char *u = getenv("LUNAR_STATE_UNDO_TEST");
+    if (u && *u) {
+        unsigned long long x = 0, d = 0; int s = 0;
+        if (!headless || !s_ready || sscanf(u, "%llu:%llu:%d", &x, &d, &s) != 3 || !x || !d || s < 1 || s > LUNAR_SLOTS) {
+            fprintf(stderr, "[LUNAR-SLOTS] LUNAR_STATE_UNDO_TEST must be X:span:slot, with --headless\n"); return -1;
+        }
+        t.mode = 3; t.at = x; t.span = d; t.slot = s;
+        return 1;
+    }
     const char *e = getenv("LUNAR_STATE_RESTART_TEST");
     if (!e || !*e) return 0;
     unsigned long long at = 0, span = 0; int slot = 0, used = 0;
@@ -308,5 +407,6 @@ int lunar_slots_test_frame(SegaCDMachine *m)
 {
     if (t.mode == 1) return test_save_frame(m);
     if (t.mode == 2) return test_load_frame(m);
+    if (t.mode == 3) return test_undo_frame(m);
     return 0;
 }

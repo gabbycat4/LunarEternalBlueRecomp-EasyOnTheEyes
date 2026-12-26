@@ -39,6 +39,7 @@ struct SegaCDPresentation {
     int hd_requested,hd_checked,native_jobs;
     SegaCDPresentationUI *ui;
     SegaCDPresentationSettings settings;
+    SegaCDPresentationSettings usual;         /* the defaults: green in the menu, anything else yellow */
     char *settings_path;
     uint32_t *frame_copy;
     size_t frame_capacity;
@@ -61,6 +62,10 @@ struct SegaCDPresentation {
     int hr_log;                               /* LUNAR_PRESENT_LOG=1 */
     int state_request, state_request_slot;    /* F1 Save/Load State, taken by standalone.c */
     Uint32 title_until;                       /* window title shows a message until then */
+    unsigned slots_seen;                      /* lunar_slots_revision() of the slot labels */
+    /* A short line over the picture ("State 3 saved"): F5 has no menu to show it, and in
+     * full screen the window title can't be seen. */
+    SDL_Texture *note_tex; int note_w, note_h; Uint32 note_until;
     PresentationClock clock;
     SDL_Texture *lay_tex[LUNAR_LAYER_SLOTS];
     int lay_tw[LUNAR_LAYER_SLOTS], lay_th[LUNAR_LAYER_SLOTS];
@@ -220,9 +225,41 @@ static void chart_draw(SegaCDPresentation *p)
  * kind (1 layered, 2 repeat, 3 plain), 1 = missed refresh (> 1.5 refreshes). */
 FILE *lunar_timing_log;
 int lunar_fast_read;                           /* Fast disc loading level 2 chosen (standalone.c applies it) */
+/* The note: bottom left, in game pixels, for 2 seconds. */
+static void note_set(SegaCDPresentation *p, const char *text)
+{
+    enum { MAXW = 240, H = 13 };
+    static uint32_t px[MAXW * H];
+    int w = recomp_runtime_ui_note_argb8888(px, MAXW, H, MAXW * (int)sizeof px[0], text);
+    if (p->note_tex) SDL_DestroyTexture(p->note_tex);
+    p->note_until = 0;
+    p->note_tex = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, H);
+    if (!p->note_tex) return;
+    SDL_SetTextureBlendMode(p->note_tex, SDL_BLENDMODE_NONE);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+    SDL_SetTextureScaleMode(p->note_tex, SDL_ScaleModeNearest);
+#endif
+    if (SDL_UpdateTexture(p->note_tex, NULL, px, MAXW * (int)sizeof px[0]) != 0) return;
+    p->note_w = w; p->note_h = H;
+    p->note_until = SDL_GetTicks() + 2000;
+    if (!p->note_until) p->note_until = 1;
+}
+static void note_draw(SegaCDPresentation *p)
+{
+    if (!p->note_until) return;
+    if ((Sint32)(SDL_GetTicks() - p->note_until) >= 0) { p->note_until = 0; return; }
+    if (segacd_presentation_ui_is_open(p->ui)) return;      /* the menu has its own line for it */
+    int lw = 0, lh = 0;
+    SDL_RenderGetLogicalSize(p->renderer, &lw, &lh);
+    if (lh <= 0) return;
+    SDL_Rect d = {4, lh - p->note_h - 4, p->note_w, p->note_h};
+    SDL_RenderSetClipRect(p->renderer, NULL);
+    SDL_RenderCopy(p->renderer, p->note_tex, NULL, &d);
+}
 /* Every picture goes out through here: overlay, present, record. */
 static void chart_present(SegaCDPresentation *p, int kind)
 {
+    note_draw(p);
     chart_draw(p);
     SDL_RenderPresent(p->renderer);
     uint64_t t = SDL_GetPerformanceCounter();
@@ -316,7 +353,7 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
     else if (strcmp(line, "hr_v") == 0)
         settings->hr_v = clamp_value((int)value, 0, 1000);
     else if (strcmp(line, "state_slot") == 0)
-        settings->state_slot = clamp_value((int)value, 1, LUNAR_SLOTS);
+        settings->state_slot = clamp_value((int)value, 1, LUNAR_SLOT_UNDO);
 }
 
 static void load_settings(const char *path,
@@ -597,11 +634,17 @@ static const char *const lunar_speed_names[] = {"Normal", "2x", "3x", "4x"};
 static const char *const lunar_soften_names[] = {"Off", "Light", "Medium", "Strong"};
 static const char *const lunar_fast_disc_names[] = {"Off", "Fast seek", "Fast seek + read"};
 static const char *const lunar_screen_names[] = {"Monitor", "TV 60 Hz", "TV 60 Hz, fill"};
-static const char *const lunar_slot_names[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
+/* "3  Dec 18 05:57" / "3  empty": the menu reads these at every drawing; refilled when it opens
+ * and after every finished write (lunar_refresh_slots). */
+static char lunar_slot_text[LUNAR_SLOT_UNDO][32];
+static const char *const lunar_slot_names[LUNAR_SLOT_UNDO] = {
+    lunar_slot_text[0], lunar_slot_text[1], lunar_slot_text[2], lunar_slot_text[3], lunar_slot_text[4],
+    lunar_slot_text[5], lunar_slot_text[6], lunar_slot_text[7], lunar_slot_text[8], lunar_slot_text[9]};
+_Static_assert(LUNAR_SLOT_UNDO == 10, "lunar_slot_names lists 10 slots");
 static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.state_slot", "Save states", "State slot",
-     "Which of the 9 save-state slots Save State and Load State use. States work only with this version of the game; your in-game saves are never changed by them.",
-     RECOMP_RUNTIME_UI_CHOICE, 1, LUNAR_SLOTS, 1, lunar_slot_names, LUNAR_SLOTS, NULL},
+     "F5 saves here. undo = before the last load. Slots 1 to 9 and undo, with the date and time of each. States work only with this version of the game; your in-game saves are never changed by them.",
+     RECOMP_RUNTIME_UI_CHOICE, 1, LUNAR_SLOT_UNDO, 1, lunar_slot_names, LUNAR_SLOT_UNDO, NULL},
     {RECOMP_RUNTIME_UI_KEY_SAVE_STATE, "Save states", "Save State",
      "Save the game exactly as it is now into the chosen slot (replaces what was there).",
      RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, NULL, 0, NULL},
@@ -651,24 +694,24 @@ static const RecompRuntimeUiItem lunar_items[] = {
      "People and objects glide with the map between pictures instead of hopping (high refresh rate only).",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
 };
-static int *lunar_setting(SegaCDPresentation *p, const RecompRuntimeUiItem *item) {
-    if (!p || !item || !item->key) return NULL;
-    if (!strcmp(item->key, "lunar.high_refresh")) return &p->settings.high_refresh;
-    if (!strcmp(item->key, "lunar.dither_blend")) return &p->settings.dither_blend;
-    if (!strcmp(item->key, "lunar.sprite_glide")) return &p->settings.sprite_glide;
-    if (!strcmp(item->key, "lunar.calm_dash")) return &p->settings.calm_dash;
-    if (!strcmp(item->key, "lunar.encounters")) return &p->settings.encounters;
-    if (!strcmp(item->key, "lunar.battle_speed")) return &p->settings.battle_speed;
-    if (!strcmp(item->key, "lunar.state_slot")) return &p->settings.state_slot;
-    if (!strcmp(item->key, "lunar.pixel_perfect")) return &p->settings.pixel_perfect;
-    if (!strcmp(item->key, "lunar.soften")) return &p->settings.soften;
-    if (!strcmp(item->key, "lunar.steady_camera")) return &p->settings.steady_camera;
-    if (!strcmp(item->key, "lunar.frame_chart")) return &p->settings.frame_chart;
-    if (!strcmp(item->key, "lunar.gentle_start")) return &p->settings.gentle_start;
-    if (!strcmp(item->key, "lunar.fast_disc")) return &p->settings.fast_disc;
-    if (!strcmp(item->key, "lunar.screen")) return &p->settings.screen;
-    if (!strcmp(item->key, "lunar.world_dash")) return &p->settings.world_dash;
-    if (!strcmp(item->key, "lunar.sharp_scale")) return &p->settings.sharp_scale;
+static int *lunar_setting(SegaCDPresentationSettings *s, const RecompRuntimeUiItem *item) {
+    if (!s || !item || !item->key) return NULL;
+    if (!strcmp(item->key, "lunar.high_refresh")) return &s->high_refresh;
+    if (!strcmp(item->key, "lunar.dither_blend")) return &s->dither_blend;
+    if (!strcmp(item->key, "lunar.sprite_glide")) return &s->sprite_glide;
+    if (!strcmp(item->key, "lunar.calm_dash")) return &s->calm_dash;
+    if (!strcmp(item->key, "lunar.encounters")) return &s->encounters;
+    if (!strcmp(item->key, "lunar.battle_speed")) return &s->battle_speed;
+    if (!strcmp(item->key, "lunar.state_slot")) return &s->state_slot;
+    if (!strcmp(item->key, "lunar.pixel_perfect")) return &s->pixel_perfect;
+    if (!strcmp(item->key, "lunar.soften")) return &s->soften;
+    if (!strcmp(item->key, "lunar.steady_camera")) return &s->steady_camera;
+    if (!strcmp(item->key, "lunar.frame_chart")) return &s->frame_chart;
+    if (!strcmp(item->key, "lunar.gentle_start")) return &s->gentle_start;
+    if (!strcmp(item->key, "lunar.fast_disc")) return &s->fast_disc;
+    if (!strcmp(item->key, "lunar.screen")) return &s->screen;
+    if (!strcmp(item->key, "lunar.world_dash")) return &s->world_dash;
+    if (!strcmp(item->key, "lunar.sharp_scale")) return &s->sharp_scale;
     return NULL;
 }
 static void lunar_apply_switches(SegaCDPresentation *p) {
@@ -694,16 +737,16 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     SDL_RenderSetIntegerScale(p->renderer, whole ? SDL_TRUE : SDL_FALSE);
 }
 static int lunar_get_extra(void *context, const RecompRuntimeUiItem *item, int *value_out) {
-    int *v = lunar_setting((SegaCDPresentation *)context, item);
+    int *v = lunar_setting(&((SegaCDPresentation *)context)->settings, item);
     if (!v || !value_out) return 0;
     *value_out = *v;
     return 1;
 }
 static int lunar_set_extra(void *context, const RecompRuntimeUiItem *item, int value) {
     SegaCDPresentation *p = (SegaCDPresentation *)context;
-    int *v = lunar_setting(p, item);
+    int *v = lunar_setting(&p->settings, item);
     if (!v) return 0;
-    *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOTS) :
+    *v = !strcmp(item->key, "lunar.state_slot") ? clamp_value(value, 1, LUNAR_SLOT_UNDO) :
          !strcmp(item->key, "lunar.soften") ? clamp_value(value, 0, 3) :
          !strcmp(item->key, "lunar.fast_disc") ? clamp_value(value, 0, 2) :
          !strcmp(item->key, "lunar.screen") ? clamp_value(value, 0, 2) :
@@ -721,14 +764,45 @@ static int lunar_run_action(void *context, const RecompRuntimeUiItem *item) {
     if (!strcmp(item->key, RECOMP_RUNTIME_UI_KEY_SAVE_STATE)) p->state_request = 1;
     else if (!strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LOAD_STATE)) p->state_request = 2;
     else return 0;
-    p->state_request_slot = clamp_value(p->settings.state_slot, 1, LUNAR_SLOTS);
+    p->state_request_slot = clamp_value(p->settings.state_slot, 1, LUNAR_SLOT_UNDO);
     return 1;
 }
 static int lunar_is_enabled(void *context, const RecompRuntimeUiItem *item) {
     SegaCDPresentation *p = (SegaCDPresentation *)context;
     if (p && item && item->key && !strcmp(item->key, RECOMP_RUNTIME_UI_KEY_LOAD_STATE))
-        return lunar_slots_exists(clamp_value(p->settings.state_slot, 1, LUNAR_SLOTS));
+        return lunar_slots_exists(clamp_value(p->settings.state_slot, 1, LUNAR_SLOT_UNDO));
+    if (p && item && item->key && !strcmp(item->key, RECOMP_RUNTIME_UI_KEY_SAVE_STATE))
+        return p->settings.state_slot != LUNAR_SLOT_UNDO;      /* undo is made by itself, at a load */
     return 1;
+}
+static void lunar_refresh_slots(SegaCDPresentation *p) {
+    for (int s = 1; s <= LUNAR_SLOT_UNDO; ++s) lunar_slots_label(s, lunar_slot_text[s - 1], sizeof lunar_slot_text[0]);
+    p->slots_seen = lunar_slots_revision();
+}
+static void lunar_menu_visibility(void *context, int open) {
+    if (open) lunar_refresh_slots((SegaCDPresentation *)context);
+}
+static const int *standard_setting(const SegaCDPresentationSettings *s, const char *key) {
+    if (!strcmp(key, RECOMP_RUNTIME_UI_KEY_FULLSCREEN)) return &s->fullscreen;
+    if (!strcmp(key, RECOMP_RUNTIME_UI_KEY_WINDOW_SCALE)) return &s->window_scale;
+    if (!strcmp(key, RECOMP_RUNTIME_UI_KEY_LINEAR_FILTER)) return &s->linear_filter;
+    if (!strcmp(key, RECOMP_RUNTIME_UI_KEY_AUDIO)) return &s->audio_enabled;
+    if (!strcmp(key, RECOMP_RUNTIME_UI_KEY_VOLUME)) return &s->volume;
+    if (!strcmp(key, RECOMP_RUNTIME_UI_KEY_VIEW_MODE)) return &s->view_mode;
+    if (!strcmp(key, "video.internal_resolution")) return &s->internal_scale;
+    return NULL;
+}
+/* Colour of a row's value: 1 usual (green), 2 changed (yellow), 3 does nothing now (grey), 0 as before. */
+static int lunar_value_look(void *context, const RecompRuntimeUiItem *item) {
+    SegaCDPresentation *p = (SegaCDPresentation *)context;
+    if (!p || !item || !item->key) return 0;
+    if (item->type == RECOMP_RUNTIME_UI_ACTION) return lunar_is_enabled(p, item) ? 0 : 3;
+    if (!strcmp(item->key, "lunar.state_slot") && !lunar_slots_exists(p->settings.state_slot)) return 3;
+    if (!strcmp(item->key, "lunar.gentle_start") && !p->settings.steady_camera) return 3;
+    if (!strcmp(item->key, "lunar.sharp_scale") && p->settings.pixel_perfect) return 3;
+    const int *now = lunar_setting(&p->settings, item), *usual = lunar_setting(&p->usual, item);
+    if (!now) { now = standard_setting(&p->settings, item->key); usual = standard_setting(&p->usual, item->key); }
+    return !now || !usual ? 0 : *now == *usual ? 1 : 2;
 }
 int segacd_presentation_take_state_request(SegaCDPresentation *p, int *slot) {
     if (!p) return 0;
@@ -736,6 +810,7 @@ int segacd_presentation_take_state_request(SegaCDPresentation *p, int *slot) {
         SDL_SetWindowTitle(p->window, "Lunar: Eternal Blue");
         p->title_until = 0;
     }
+    if (p->slots_seen != lunar_slots_revision()) lunar_refresh_slots(p);     /* a write has finished */
     int r = p->state_request;
     if (r && slot) *slot = p->state_request_slot;
     p->state_request = 0;
@@ -748,7 +823,8 @@ void segacd_presentation_state_message(SegaCDPresentation *p, const char *text, 
     SDL_SetWindowTitle(p->window, title);
     p->title_until = SDL_GetTicks() + 4000;
     if (!p->title_until) p->title_until = 1;
-    segacd_presentation_ui_set_status(p->ui, text);
+    if (!close_menu && segacd_presentation_ui_is_open(p->ui)) segacd_presentation_ui_set_status(p->ui, text);
+    else note_set(p, text);              /* over the picture; the menu line would wait there for the next F1 */
     if (close_menu && segacd_presentation_ui_is_open(p->ui)) {
         segacd_presentation_ui_close(p->ui);
         p->block_until_release = 1;          /* the Enter/button that chose Load stays with the menu */
@@ -758,6 +834,35 @@ void segacd_presentation_state_message(SegaCDPresentation *p, const char *text, 
 static void lunar_env_override(int *setting, const char *name) {
     const char *e = getenv(name);
     if (e && *e) *setting = *e != '0';
+}
+
+/* The usual value of every setting, in one place: the start values before the settings file is
+ * read, and what the menu shows in green (anything else is yellow). */
+static void lunar_usual_settings(SegaCDPresentationSettings *s) {
+    s->fullscreen = 0;
+    s->window_scale = 3;
+    s->linear_filter = 0;
+    s->audio_enabled = 1;
+    s->volume = 100;
+    s->view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
+    s->internal_scale=1;
+    s->high_refresh = 1;   /* Dec 5: 240 Hz works (display clock, steady camera) */
+    s->steady_camera = 1;
+    s->frame_chart = 0;
+    s->gentle_start = 1;    /* Dec 5: user: Light + Gentle start = default */
+    s->fast_disc = 2;       /* Dec 5: tested (cd4: boot, battles, doors, save/reload, music OK) */
+    s->hr_v = 2;
+    s->dither_blend = 1;
+    s->sprite_glide = 1;
+    s->calm_dash = 0;
+    s->battle_speed = 1;
+    s->state_slot = 1;
+    s->pixel_perfect = 0;
+    s->soften = 1;          /* Light */
+    s->world_dash = 1;      /* Dec 6: user asked for it */
+    s->sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */
+    s->screen = 0;                /* Monitor */
+    s->encounters = 0;            /* Normal */
 }
 
 SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
@@ -793,28 +898,8 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     presentation->width = SEGACD_DEFAULT_WIDTH;
     presentation->height = SEGACD_DEFAULT_HEIGHT;
     presentation->force_mute = force_mute != 0;
-    presentation->settings.fullscreen = 0;
-    presentation->settings.window_scale = 3;
-    presentation->settings.linear_filter = 0;
-    presentation->settings.audio_enabled = 1;
-    presentation->settings.volume = 100;
-    presentation->settings.view_mode = RECOMP_RUNTIME_UI_VIEW_NATIVE;
-    presentation->settings.internal_scale=1;
-    presentation->settings.high_refresh = 1;   /* Dec 5: 240 Hz works (display clock, steady camera) */
-    presentation->settings.steady_camera = 1;
-    presentation->settings.frame_chart = 0;
-    presentation->settings.gentle_start = 1;    /* Dec 5: user: Light + Gentle start = default */
-    presentation->settings.fast_disc = 2;       /* Dec 5: tested (cd4: boot, battles, doors, save/reload, music OK) */
-    presentation->settings.hr_v = 2;
-    presentation->settings.dither_blend = 1;
-    presentation->settings.sprite_glide = 1;
-    presentation->settings.calm_dash = 0;
-    presentation->settings.battle_speed = 1;
-    presentation->settings.state_slot = 1;
-    presentation->settings.pixel_perfect = 0;
-    presentation->settings.soften = 1;          /* Light */
-    presentation->settings.world_dash = 1;      /* Dec 6: user asked for it */
-    presentation->settings.sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */
+    lunar_usual_settings(&presentation->settings);
+    presentation->usual = presentation->settings;
     if (!presentation->settings_path) {
         free(presentation->timing);
         free(presentation);
@@ -892,6 +977,9 @@ SegaCDPresentation *segacd_presentation_create(SDL_Window *window,
     ui_config.callbacks.set_extra_value = lunar_set_extra;
     ui_config.callbacks.run_extra_action = lunar_run_action;
     ui_config.callbacks.is_extra_enabled = lunar_is_enabled;
+    ui_config.callbacks.value_look = lunar_value_look;
+    ui_config.callbacks.visibility_changed = lunar_menu_visibility;
+    lunar_refresh_slots(presentation);
     ui_config.extra_items = lunar_items;
     ui_config.extra_item_count = sizeof lunar_items / sizeof lunar_items[0];
     ui_config.window_scale_max = 8;
@@ -950,6 +1038,7 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
     }
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
     if (presentation->sharp_tex) SDL_DestroyTexture(presentation->sharp_tex);
+    if (presentation->note_tex) SDL_DestroyTexture(presentation->note_tex);
     segacd_presentation_ui_destroy(presentation->ui);
     genesis_hd_gpu_destroy(presentation->hd_gpu);
     if (presentation->texture) SDL_DestroyTexture(presentation->texture);
@@ -976,6 +1065,8 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
         for(int i=0;i<LUNAR_LAYER_SLOTS;++i){if(presentation->lay_tex[i])SDL_DestroyTexture(presentation->lay_tex[i]);
             presentation->lay_tex[i]=NULL;presentation->lay_ver[i]=0;}
         if(presentation->sharp_tex){SDL_DestroyTexture(presentation->sharp_tex);presentation->sharp_tex=NULL;}
+        if(presentation->note_tex){SDL_DestroyTexture(presentation->note_tex);presentation->note_tex=NULL;}
+        presentation->note_until=0;
     }
     was_open = segacd_presentation_ui_is_open(presentation->ui);
     was_draining = presentation->block_until_release;
@@ -985,6 +1076,14 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
             presentation->settings.frame_chart = presentation->chart_on;
             if (!save_settings(presentation)) fprintf(stderr, "Could not save Lunar settings\n");
             fprintf(stderr, "[LUNAR-PRESENT] frame chart %s (F3)\n", presentation->chart_on ? "on" : "off");
+        }
+        return 1;
+    }
+    if (event->type == SDL_KEYDOWN && event->key.keysym.scancode == SDL_SCANCODE_F5) {   /* save at once */
+        if (!event->key.repeat && !presentation->state_request) {
+            int slot = clamp_value(presentation->settings.state_slot, 1, LUNAR_SLOT_UNDO);
+            presentation->state_request = 1;
+            presentation->state_request_slot = slot == LUNAR_SLOT_UNDO ? 1 : slot;   /* undo is never saved by hand */
         }
         return 1;
     }

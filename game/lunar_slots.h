@@ -10,7 +10,10 @@
 #include <stddef.h>
 #include "machine.h"
 
-enum { LUNAR_SLOTS = 9 };
+/* Slot 10 = "undo" (Dec 26): states/lunar_state_undo.bin, the game as it was just before
+ * the last successful load. Written by lunar_slots_load itself, never by Save State.
+ * Loading it swaps the two, so a second undo takes the first one back. */
+enum { LUNAR_SLOTS = 9, LUNAR_SLOT_UNDO = LUNAR_SLOTS + 1 };
 typedef enum {
     LUNAR_SLOT_OK = 0,      /* loaded (load) */
     LUNAR_SLOT_SAVING,      /* captured; the write finishes later (lunar_slots_poll) */
@@ -26,6 +29,10 @@ typedef enum {
 int  lunar_slots_init(const char *backup_path);
 const char *lunar_slots_dir(void);
 int  lunar_slots_exists(int slot);
+/* Text for the menu row: "3  Dec 18 05:57", "3  empty", "undo  Dec 18 06:10" (the file's time). */
+void lunar_slots_label(int slot, char *out, size_t n);
+/* Goes up whenever a write has finished: the labels must be made again. */
+unsigned lunar_slots_revision(void);
 LunarSlotResult lunar_slots_save(const SegaCDMachine *m, int slot);
 LunarSlotResult lunar_slots_load(SegaCDMachine *m, int slot);
 /* Short message for a result ("State 3 saved", "Slot 3 is empty", ...). */
@@ -43,6 +50,9 @@ void lunar_slots_shutdown(void);
  *       check that a capture right after the load equals the file, then replay
  *       and compare every frame with recfile.
  * init: 0 off, 1 on, -1 bad setting. frame: 0 keep running, 1 done/PASS, -1 FAIL. */
+/*   LUNAR_STATE_UNDO_TEST=X:span:slot  (one launch) save at frame X, play span frames, load,
+ *       undo, undo again; every step must give exactly the expected bytes, a damaged or
+ *       empty slot must change nothing, and the in-game saves must never move. */
 int  lunar_slots_test_init(int headless);
 int  lunar_slots_test_frame(SegaCDMachine *m);
 #endif

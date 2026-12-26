@@ -34,7 +34,7 @@ included.
 | **Random battles** | Normal, Half, Quarter or Eighth as often in dungeons. It slows the game's own step counter, so every battle is still a normal battle. |
 | **World map dash** | Hold B (Cross on a PlayStation pad, X on the keyboard) on the world map to walk at town speed. Towns and dungeons are unchanged. |
 | **Battle speed** | Normal, 2x, 3x or 4x: battles run faster (with sped-up sound); walking, towns and cutscenes stay normal. |
-| **Save states** | 9 slots: Save State / Load State any time. Loading a state never changes your in-game saves. |
+| **Save states** | 9 slots with their date and time: Save State / Load State any time, **F5** saves at once into the chosen slot. The slot **undo** holds the game as it was before the last load. Loading a state never changes your in-game saves. In the menu green means the usual value, yellow a changed one. |
 | **Controllers** | Every controller is opened; the one you press a button on plays. PlayStation 3 pads (USB or Bluetooth) work, the PS button opens the menu. |
 
 Every option is in the in-game menu (**F1** or **Esc**, or the controller's Back/Select or

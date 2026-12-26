@@ -66,6 +66,9 @@ typedef struct SegaCDPresentationUICallbacks {
                           const SegaCDPresentationSettings *settings);
     /* Host pauses/resumes game input/simulation as it sees the visibility change. */
     void (*visibility_changed)(void *context, int open);
+    /* Optional: colour of a row's value, for every row (RecompRuntimeUiCallbacks.value_look):
+       0 as before, 1 usual value (green), 2 changed (yellow), 3 does nothing now (grey). */
+    int (*value_look)(void *context, const RecompRuntimeUiItem *item);
 } SegaCDPresentationUICallbacks;
 
 typedef struct SegaCDPresentationUIConfig {

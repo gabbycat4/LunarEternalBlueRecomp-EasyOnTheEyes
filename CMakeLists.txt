@@ -24,6 +24,16 @@ set(SEGACD_GAME_SOURCES
     game/presentation.c game/presentation_ui.c game/lunar_motion.c game/lunar_video.c game/lunar_mods.c game/lunar_ff.c game/lunar_state.c game/lunar_slots.c game/lunar_pad.c)
 list(TRANSFORM SEGACD_GAME_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+# Menu library with our own small patch (green / yellow values, the note over the picture). The first
+# declaration wins, so this one is used instead of the engine's (runner/cd/recomp_ui.cmake): keep the
+# same repository and commit as there. An own copy (-DSEGACD_RECOMP_UI_ROOT=...) must have the patch.
+include(FetchContent)
+FetchContent_Declare(segacd_recomp_ui_source
+    GIT_REPOSITORY https://github.com/mstan/recomp-ui.git
+    GIT_TAG b9ef2f539be3622eeb0e7d4a2ff33c8edf129667
+    GIT_SHALLOW FALSE
+    PATCH_COMMAND "${CMAKE_COMMAND}" "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/recomp-ui-value-look.patch"
+                  -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/apply_recomp_ui.cmake")
 add_subdirectory("${SEGACD_ENGINE_ROOT}" runtime)
 # Battle fast-forward: sped-up sound collects the finished frames pushed to the DRC bridge (game/lunar_ff.c).
 if(MSVC)
