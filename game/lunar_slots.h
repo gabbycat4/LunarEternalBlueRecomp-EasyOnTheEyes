@@ -1,4 +1,4 @@
-/* Vay save-state slots 1..9 (Step 3): files states/lunar_state_N.bin in the folder
+/* Lunar save-state slots 1..9 (Step 3): files states/lunar_state_N.bin in the folder
  * of the backup-RAM file (dev build: the runtime folder; AppImage: userdata/).
  * Save = capture at the safe point, then a worker thread writes a temporary
  * file and replaces the slot (segacd_atomic_file_store); "saved" is reported
@@ -24,12 +24,12 @@ typedef enum {
     LUNAR_SLOT_FAILED       /* no memory, cannot create the folder, read/write error */
 } LunarSlotResult;
 
-/* backup_path = the lunar.brm path the game uses. Also starts the build
- * fingerprint in the background. Returns 0 if the path is unusable. */
+/* backup_path = the lunar.brm path the game uses. Returns 0 if the path is unusable. */
 int  lunar_slots_init(const char *backup_path);
 const char *lunar_slots_dir(void);
 int  lunar_slots_exists(int slot);
-/* Text for the menu row: "3  Dec 18 05:57", "3  empty", "undo  Dec 18 06:10" (the file's time). */
+/* Text for the menu row: "3  Dec 18 05:57", "3  empty", "undo  Dec 18 06:10" (the time saved in the
+ * state; the file's own time for states from before Dec 26 2026). */
 void lunar_slots_label(int slot, char *out, size_t n);
 /* Goes up whenever a write has finished: the labels must be made again. */
 unsigned lunar_slots_revision(void);

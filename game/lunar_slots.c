@@ -47,7 +47,6 @@ int lunar_slots_init(const char *backup_path)
                   : snprintf(s_dir, sizeof s_dir, "states");
     if (k <= 0 || (size_t)k >= sizeof s_dir - 32) return 0;
     s_ready = 1;
-    lunar_state_prepare();
     return 1;
 }
 const char *lunar_slots_dir(void) { return s_ready ? s_dir : ""; }
@@ -64,7 +63,11 @@ void lunar_slots_label(int slot, char *out, size_t n)
     if (slot == LUNAR_SLOT_UNDO) snprintf(name, sizeof name, "undo");
     else snprintf(name, sizeof name, "%d", slot);
     if (slot_path(slot, p, sizeof p) && stat(p, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size > 0) {
-        time_t t = sb.st_mtime;
+        uint8_t head[LUNAR_STATE_HEAD]; size_t got = 0;      /* the time in the state; else the file's own */
+        FILE *f = fopen(p, "rb");
+        if (f) { got = fread(head, 1, sizeof head, f); fclose(f); }
+        int64_t at = lunar_state_saved_at(head, got);
+        time_t t = at > 0 ? (time_t)at : sb.st_mtime;
         const struct tm *tm = localtime(&t);
         if (!tm || !strftime(when, sizeof when, "%b %d %H:%M", tm)) snprintf(when, sizeof when, "saved");
     }
@@ -207,6 +210,16 @@ LunarSlotResult lunar_slots_load(SegaCDMachine *m, int slot)
     }
 }
 
+/* Same machine? The headers may differ: they hold the time of saving. */
+static int same_contents(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, size_t *at)
+{
+    size_t x = 0, y = 0, i = 0;
+    a = a ? lunar_state_contents(a, an, &x) : NULL; b = b ? lunar_state_contents(b, bn, &y) : NULL;
+    if (a && b) while (i < x && i < y && a[i] == b[i]) ++i;
+    if (at) *at = i;
+    return a && b && x == y && i == x;
+}
+
 /* ---- restart test ---------------------------------------------------------- */
 typedef struct { char magic[8]; uint64_t at, span; uint32_t sections, reserved; } RecHeader;
 static const char k_rec_magic[8] = "LUNRT01";
@@ -227,7 +240,7 @@ static uint8_t *undo_file(int slot, size_t *n)      /* a slot's bytes once its w
 }
 static int undo_check(const char *what, const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
 {
-    int ok = a && b && an == bn && !memcmp(a, b, an);
+    int ok = same_contents(a, an, b, bn, NULL);
     fprintf(stderr, "[LUNAR-SLOTS]   %s: %s\n", what, ok ? "ok" : "DIFFERS");
     return ok;
 }
@@ -252,7 +265,8 @@ static int test_undo_frame(SegaCDMachine *m)
     ok &= lunar_slots_load(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_OK; NOW("undo", b, bn); UNDOFILE("undo file = the undone load", a, an);
     ok &= lunar_slots_load(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_OK; NOW("undo again", a, an); UNDOFILE("undo file swapped back", b, bn);
     ok &= lunar_slots_save(m, LUNAR_SLOT_UNDO) == LUNAR_SLOT_FAILED;
-    ok &= undo_check("in-game saves untouched", bram, sizeof bram, m->devices.backup, sizeof bram);
+    ok &= !memcmp(bram, m->devices.backup, sizeof bram);
+    fprintf(stderr, "[LUNAR-SLOTS]   in-game saves untouched: %s\n", memcmp(bram, m->devices.backup, sizeof bram) ? "DIFFERS" : "ok");
     x = undo_file(t.slot, &n); ok &= undo_check("the slot itself untouched", x, n, a, an); free(x);
     #undef NOW
     #undef UNDOFILE
@@ -358,9 +372,8 @@ static int test_load_start(SegaCDMachine *m)
     if (read_slot(t.slot, &file, &file_n) != LUNAR_SLOT_OK || lunar_state_capture(m, &again, &again_n) != LUNAR_STATE_OK) {
         free(file); free(again); fprintf(stderr, "[LUNAR-SLOTS] re-capture failed\n"); return -1;
     }
-    if (file_n != again_n || memcmp(file, again, file_n)) {
-        size_t i = 0, n = file_n < again_n ? file_n : again_n;
-        while (i < n && file[i] == again[i]) ++i;
+    size_t i = 0;
+    if (!same_contents(file, file_n, again, again_n, &i)) {
         fprintf(stderr, "[LUNAR-SLOTS]   capture after the load DIFFERS from the file at byte %zu\n", i);
         t.failed = 1;
     } else fprintf(stderr, "[LUNAR-SLOTS]   capture after the load identical to the file (%zu bytes)\n", file_n);

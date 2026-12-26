@@ -643,7 +643,7 @@ static const char *const lunar_slot_names[LUNAR_SLOT_UNDO] = {
 _Static_assert(LUNAR_SLOT_UNDO == 10, "lunar_slot_names lists 10 slots");
 static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.state_slot", "Save states", "State slot",
-     "F5 saves here. undo = before the last load. Slots 1 to 9 and undo, with the date and time of each. States work only with this version of the game; your in-game saves are never changed by them.",
+     "F5 saves here. undo = before the last load. Slots 1 to 9 and undo, with the date and time of each. States keep working after an update (if a new version ever can't read them, it says so); your in-game saves are never changed by them.",
      RECOMP_RUNTIME_UI_CHOICE, 1, LUNAR_SLOT_UNDO, 1, lunar_slot_names, LUNAR_SLOT_UNDO, NULL},
     {RECOMP_RUNTIME_UI_KEY_SAVE_STATE, "Save states", "Save State",
      "Save the game exactly as it is now into the chosen slot (replaces what was there).",

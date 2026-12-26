@@ -1,4 +1,4 @@
-/* Vay save states (same build only). Snapshot of the whole native machine at a
+/* Lunar save states (they load in later builds too; the rule is at LUNAR_STATE_FORMAT). Snapshot of the whole native machine at a
  * frame boundary: both 68000s, Z80, VDP, Genesis bus, Sega CD devices (PRG/Word
  * RAM, gate array, CDC/CDD/disc position, PCM, timers), Main work RAM, FM + PSG.
  * Not included: backup RAM (decision 1: a load never rolls back in-game saves),
@@ -18,25 +18,25 @@ typedef enum {
     LUNAR_STATE_OK = 0,
     LUNAR_STATE_BUSY,        /* not at a frame boundary */
     LUNAR_STATE_NO_MEMORY,
-    LUNAR_STATE_FOREIGN,     /* made by another version (decision 3) */
+    LUNAR_STATE_FOREIGN,     /* another format or layout */
     LUNAR_STATE_DAMAGED,     /* wrong size / checksum */
-    LUNAR_STATE_ERROR        /* chip save/load or build fingerprint failed */
+    LUNAR_STATE_ERROR        /* chip save/load failed */
 } LunarStateResult;
 
 /* The pipeline whose state goes with the machine (NULL = none). */
 void lunar_state_set_audio(SegaCDNativeAudio *audio);
 /* *blob = malloc'd state (free() it), *bytes = its size. */
 LunarStateResult lunar_state_capture(const SegaCDMachine *m, uint8_t **blob, size_t *bytes);
-/* Checks header, fingerprint and CRC first: on any error nothing changes.
+/* Checks header, format, layout and CRC first: on any error nothing changes.
  * Keeps the live backup RAM. Tells lunar_video about the cut. */
 LunarStateResult lunar_state_restore(SegaCDMachine *m, const uint8_t *blob, size_t bytes);
-/* Frame number stored in a state (0 if the header is unusable). */
-uint64_t lunar_state_frame(const uint8_t *blob, size_t bytes);
+/* When it was saved (Unix time), 0 if unknown (states from before Dec 26 2026). The first
+ * LUNAR_STATE_HEAD bytes of the file are enough. */
+enum { LUNAR_STATE_HEAD = 512 };
+int64_t lunar_state_saved_at(const uint8_t *head, size_t bytes);
+/* The stored machine without the header (two captures of the same moment are equal here). */
+const uint8_t *lunar_state_contents(const uint8_t *blob, size_t bytes, size_t *n);
 const char *lunar_state_message(LunarStateResult r);
-
-/* Start the build fingerprint (SHA-256 of the executable, ~0.2 s) on a
- * background thread so the first save/load does not wait for it. */
-void lunar_state_prepare(void);
 
 /* Test helpers (lunar_slots.c restart test): per-frame section hashes, and the
  * audio output tap (hash of each frame's finished sound). */

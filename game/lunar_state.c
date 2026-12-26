@@ -9,14 +9,16 @@
  * against runner/cd/machine.h, segacd_coordinator.h, z80_native.h,
  * video/genesis_vdp.h and video/genesis_bus.h.
  *
- * Same build only (decision 3): the header carries the SHA-256 of the running
- * executable. Envelope idea from segagenesisrecomp runner/host_state.h. */
+ * States load in later builds too (Dec 26 2026): the header carries a format number and the
+ * layout of everything that is stored, not the program's own fingerprint. That works because
+ * a state holds only the console: both 68000s and the Z80 are registers with a program
+ * counter, and nothing stored points into the program.
+ */
 #define _GNU_SOURCE
 #include "lunar_state.h"
 #include "lunar_video.h"
 #include "cdd.h"
 #include "lunar_mods.h"
-#include "sha256.h"
 #include "audio.h"
 #include "audio/ym2612.h"
 #include "audio/sn76489.h"
@@ -32,6 +34,12 @@ extern uint8_t g_ram[0x10000];
 extern unsigned long g_snd_frame;
 extern unsigned g_snd_pcz;
 extern uint32_t g_audio_cycle_counter, g_68k_stamp_rebase;
+
+/* THE RULE: raise this number whenever a stored field MEANS something else than before
+ * (engine update, patches/, globals below), even when no size or place changes. The layout
+ * numbers catch moved fields by themselves; a changed meaning only you can catch. A wrong
+ * "same" lets an old state load and go wrong; a wrong "new" only refuses old states. */
+enum { LUNAR_STATE_FORMAT = 1 };
 
 /* Pinned engine layout (segacdrecomp @73c9508, x86_64). See the comment above. */
 _Static_assert(sizeof(SegaCDMachine) == 1650040, "SegaCDMachine changed: re-check host_fields()");
@@ -91,18 +99,51 @@ static int at_boundary(const SegaCDMachine *m)
 
 /* ---- envelope ------------------------------------------------------------ */
 enum { S_MACHINE, S_RAM, S_GLOBALS, S_FM, S_PSG, S_AUDIO, S_COUNT };
+enum { LAYOUT_COUNT = 40 };
 typedef struct {
-    char magic[8];            /* "LUNST01" */
-    uint8_t build[32];        /* SHA-256(executable bytes + struct sizes) */
-    uint32_t header_bytes, sections, size[S_COUNT];
+    char magic[8];            /* "LUNST02" */
+    uint32_t header_bytes, format, sections, size[S_COUNT];
     uint32_t crc;             /* CRC-32 of everything after the header */
     uint64_t frame;           /* machine frame counter at capture */
+    int64_t saved_at;         /* Unix time: survives copying the file, unlike its own date */
+    uint32_t layout[LAYOUT_COUNT];   /* state_layout(); unused entries 0 */
 } LunarStateHeader;
+/* Before Dec 26 2026. The same sections with the same contents, but tied to one build by a
+ * SHA-256 of the program. The engine and the stored structs never changed while it was in
+ * use, so these states are format 1 and still load (sizes, CRC checked as usual). */
+typedef struct {
+    char magic[8];            /* "LUNST01" */
+    uint8_t build[32];
+    uint32_t header_bytes, sections, size[S_COUNT];
+    uint32_t crc;
+    uint64_t frame;
+} LunarStateHeader1;
 typedef struct {
     uint64_t snd_frame;
     uint32_t snd_pcz, audio_cycle_counter, stamp_rebase, reserved;
 } LunarStateGlobals;
-static const char k_magic[8] = "LUNST01";
+_Static_assert(sizeof(LunarStateHeader) <= LUNAR_STATE_HEAD, "LUNAR_STATE_HEAD");
+static const char k_magic[8] = "LUNST02", k_magic1[8] = "LUNST01";
+_Static_assert(sizeof(LunarStateHeader1) == 88, "old state header");
+
+/* Sizes and places of what is stored: another compiler or engine that moves a field gives
+ * other numbers, and the state is refused instead of misread. */
+static void state_layout(uint32_t out[LAYOUT_COUNT])
+{
+    #define AT(f) (uint32_t)offsetof(SegaCDMachine, f)
+    const uint32_t v[] = {
+        sizeof(SegaCDMachine), sizeof(SegaCD), sizeof(SegaCDCoordinator), sizeof(SegaCDZ80), sizeof(GenesisBus),
+        sizeof(GVDP), sizeof(M68kStepContext), sizeof(M68kStepState), sizeof(Z80State), sizeof(LunarStateGlobals),
+        AT(devices.drive), AT(devices.cdda), AT(devices.cdc), AT(devices.stamp), AT(devices.dma), AT(devices.prg),
+        AT(devices.word), AT(devices.main_control), AT(devices.command), AT(devices.status), AT(devices.sub_cycles),
+        AT(coordinator.cpu), AT(coordinator.time), AT(coordinator.reset_generation), AT(coordinator.cdd_submissions),
+        AT(z80.state), AT(z80.time), AT(z80.irq_pending), AT(bus.z80_ram), AT(bus.ym_addr), AT(bus.pad),
+        AT(vdp.vram), AT(vdp.reg), AT(vdp.scanline), AT(line), AT(pixels), AT(width) };
+    #undef AT
+    _Static_assert(sizeof v / sizeof v[0] <= LAYOUT_COUNT, "LAYOUT_COUNT");
+    memset(out, 0, LAYOUT_COUNT * sizeof out[0]);
+    memcpy(out, v, sizeof v);
+}
 
 static uint32_t crc32_of(const uint8_t *p, size_t n)
 {
@@ -118,46 +159,6 @@ static uint32_t crc32_of(const uint8_t *p, size_t n)
     uint32_t c = 0xFFFFFFFFu;
     while (n--) c = table[(c ^ *p++) & 0xFF] ^ (c >> 8);
     return c ^ 0xFFFFFFFFu;
-}
-
-/* Hash of the running executable (once per launch, ~0.2 s for 42 MB), on a
- * background thread once lunar_state_prepare() was called. The thread only
- * writes s_fp/s_fp_state; they are read after SDL_WaitThread. */
-static uint8_t s_fp[32];
-static int s_fp_state;                         /* 0 = not yet, 1 = ok, -1 = failed */
-static SDL_Thread *s_fp_thread;
-static void compute_fingerprint(void)
-{
-    int state = -1;
-    FILE *f = fopen("/proc/self/exe", "rb");
-    if (f) {
-        Sha256 sha; sha_init(&sha);
-        static uint8_t chunk[1 << 16]; size_t n;
-        while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) sha_update(&sha, chunk, n);
-        int ok = !ferror(f);
-        fclose(f);
-        const uint64_t sizes[] = {sizeof(SegaCDMachine), sizeof(SegaCD), sizeof(SegaCDCoordinator),
-                                  sizeof(SegaCDZ80), sizeof(GenesisBus), sizeof(GVDP),
-                                  sizeof(LunarStateHeader), sizeof(LunarStateGlobals)};
-        sha_update(&sha, (const uint8_t *)sizes, sizeof sizes);
-        sha_final(&sha, s_fp);
-        if (ok) state = 1;
-    }
-    if (state < 0) fprintf(stderr, "[LUNAR-STATE] cannot read /proc/self/exe for the build fingerprint\n");
-    s_fp_state = state;
-}
-static int fingerprint_thread(void *unused) { (void)unused; compute_fingerprint(); return 0; }
-void lunar_state_prepare(void)
-{
-    if (!s_fp_state && !s_fp_thread)
-        s_fp_thread = SDL_CreateThread(fingerprint_thread, "lunar-state-fp", NULL);
-}
-static int build_fingerprint(uint8_t out[32])
-{
-    if (s_fp_thread) { SDL_WaitThread(s_fp_thread, NULL); s_fp_thread = NULL; }
-    if (!s_fp_state) compute_fingerprint();
-    if (s_fp_state > 0) memcpy(out, s_fp, 32);
-    return s_fp_state > 0;
 }
 
 /* FM/PSG cores save to a FILE: use memory streams. */
@@ -190,13 +191,14 @@ LunarStateResult lunar_state_capture(const SegaCDMachine *m, uint8_t **blob, siz
     *blob = NULL; *bytes = 0;
     if (!m || !at_boundary(m)) return LUNAR_STATE_BUSY;
     LunarStateHeader h; memset(&h, 0, sizeof h);
-    if (!build_fingerprint(h.build)) return LUNAR_STATE_ERROR;
     uint8_t *fm = NULL, *psg = NULL; size_t fm_n = 0, psg_n = 0;
     if (!chip_save(ym2612_save_state, &fm, &fm_n) || !chip_save(psg_save_state, &psg, &psg_n)) {
         free(fm); free(psg); return LUNAR_STATE_ERROR;
     }
     memcpy(h.magic, k_magic, 8);
-    h.header_bytes = sizeof h; h.sections = S_COUNT; h.frame = m->frames;
+    h.header_bytes = sizeof h; h.format = LUNAR_STATE_FORMAT; h.sections = S_COUNT; h.frame = m->frames;
+    h.saved_at = (int64_t)time(NULL);
+    state_layout(h.layout);
     h.size[S_MACHINE] = sizeof(SegaCDMachine); h.size[S_RAM] = sizeof g_ram;
     h.size[S_GLOBALS] = sizeof(LunarStateGlobals); h.size[S_FM] = (uint32_t)fm_n; h.size[S_PSG] = (uint32_t)psg_n;
     h.size[S_AUDIO] = s_audio ? (uint32_t)segacd_native_audio_save(s_audio, NULL, 0) : 0;
@@ -226,32 +228,63 @@ LunarStateResult lunar_state_capture(const SegaCDMachine *m, uint8_t **blob, siz
     return LUNAR_STATE_OK;
 }
 
-/* Header + fingerprint + CRC. Fills *h on success. */
+/* Reads either header into *h (h->header_bytes = where the contents start). 0 = not a state. */
+static int read_header(const uint8_t *blob, size_t bytes, LunarStateHeader *h)
+{
+    memset(h, 0, sizeof *h);
+    if (blob && bytes >= sizeof *h && !memcmp(blob, k_magic, 8)) { memcpy(h, blob, sizeof *h); return 1; }
+    if (blob && bytes >= sizeof(LunarStateHeader1) && !memcmp(blob, k_magic1, 8)) {
+        LunarStateHeader1 o; memcpy(&o, blob, sizeof o);
+        if (o.header_bytes != sizeof o) return 0;
+        memcpy(h->magic, o.magic, 8);
+        h->header_bytes = o.header_bytes; h->format = 1; h->sections = o.sections;
+        memcpy(h->size, o.size, sizeof h->size); h->crc = o.crc; h->frame = o.frame;
+        state_layout(h->layout);      /* not in the old header; its section sizes are compared */
+        return 1;
+    }
+    return 0;
+}
+static size_t chip_bytes(int (*fn)(FILE *))
+{
+    uint8_t *b = NULL; size_t n = 0;
+    if (!chip_save(fn, &b, &n)) return 0;
+    free(b);
+    return n;
+}
+
+/* Header + format + layout + CRC. Fills *h on success. */
 static LunarStateResult check_blob(const uint8_t *blob, size_t bytes, LunarStateHeader *h)
 {
-    if (!blob || bytes < sizeof *h) return LUNAR_STATE_DAMAGED;
-    memcpy(h, blob, sizeof *h);
-    if (memcmp(h->magic, k_magic, 8)) return LUNAR_STATE_DAMAGED;
-    uint8_t fp[32];
-    if (!build_fingerprint(fp)) return LUNAR_STATE_ERROR;
-    if (h->header_bytes != sizeof *h || h->sections != S_COUNT || memcmp(h->build, fp, 32))
+    if (blob && bytes >= 8 && !memcmp(blob, "LUNST", 5) && memcmp(blob, k_magic, 8) && memcmp(blob, k_magic1, 8))
+        return LUNAR_STATE_FOREIGN;                       /* a later header */
+    if (!read_header(blob, bytes, h)) return LUNAR_STATE_DAMAGED;
+    uint32_t layout[LAYOUT_COUNT]; state_layout(layout);
+    const size_t head = memcmp(h->magic, k_magic, 8) ? sizeof(LunarStateHeader1) : sizeof *h;
+    if (h->header_bytes != head || h->format != LUNAR_STATE_FORMAT || h->sections != S_COUNT ||
+        memcmp(h->layout, layout, sizeof layout) ||
+        h->size[S_MACHINE] != sizeof(SegaCDMachine) || h->size[S_RAM] != sizeof g_ram ||
+        h->size[S_GLOBALS] != sizeof(LunarStateGlobals) ||
+        h->size[S_FM] != chip_bytes(ym2612_save_state) || h->size[S_PSG] != chip_bytes(psg_save_state))
         return LUNAR_STATE_FOREIGN;
-    if (h->size[S_MACHINE] != sizeof(SegaCDMachine) || h->size[S_RAM] != sizeof g_ram ||
-        h->size[S_GLOBALS] != sizeof(LunarStateGlobals) || !h->size[S_FM] || !h->size[S_PSG])
-        return LUNAR_STATE_DAMAGED;
-    size_t total = sizeof *h;
+    size_t total = head;
     for (unsigned s = 0; s < S_COUNT; ++s) total += h->size[s];
     if (total != bytes) return LUNAR_STATE_DAMAGED;
-    if (crc32_of(blob + sizeof *h, bytes - sizeof *h) != h->crc) return LUNAR_STATE_DAMAGED;
+    if (crc32_of(blob + head, bytes - head) != h->crc) return LUNAR_STATE_DAMAGED;
     return LUNAR_STATE_OK;
 }
 
-uint64_t lunar_state_frame(const uint8_t *blob, size_t bytes)
+int64_t lunar_state_saved_at(const uint8_t *head, size_t bytes)
 {
     LunarStateHeader h;
-    if (!blob || bytes < sizeof h) return 0;
-    memcpy(&h, blob, sizeof h);
-    return memcmp(h.magic, k_magic, 8) ? 0 : h.frame;
+    return read_header(head, bytes, &h) ? h.saved_at : 0;
+}
+const uint8_t *lunar_state_contents(const uint8_t *blob, size_t bytes, size_t *n)
+{
+    LunarStateHeader h;
+    *n = 0;
+    if (!read_header(blob, bytes, &h) || h.header_bytes > bytes) return NULL;
+    *n = bytes - h.header_bytes;
+    return blob + h.header_bytes;
 }
 
 LunarStateResult lunar_state_restore(SegaCDMachine *m, const uint8_t *blob, size_t bytes)
@@ -260,11 +293,11 @@ LunarStateResult lunar_state_restore(SegaCDMachine *m, const uint8_t *blob, size
     LunarStateHeader h;
     LunarStateResult r = check_blob(blob, bytes, &h);
     if (r != LUNAR_STATE_OK) return r;
-    const uint8_t *p = blob + sizeof h;
+    const uint8_t *p = blob + h.header_bytes;
     /* CD audio pipeline first: its load validates before changing anything. A state
      * without one cannot continue a live pipeline (its clock would run backwards). */
     if (s_audio) {
-        size_t off = sizeof h;
+        size_t off = h.header_bytes;
         for (unsigned s = 0; s < S_AUDIO; ++s) off += h.size[s];
         if (!h.size[S_AUDIO] || !segacd_native_audio_load(s_audio, blob + off, h.size[S_AUDIO]))
             return LUNAR_STATE_DAMAGED;
@@ -518,9 +551,11 @@ int lunar_state_selftest_frame(SegaCDMachine *m)
         /* round trip: capturing right after the restore must give the same bytes */
         uint8_t *again = NULL; size_t again_n = 0;
         if (lunar_state_capture(m, &again, &again_n) != LUNAR_STATE_OK) { fprintf(stderr, "[LUNAR-STATE] re-capture failed\n"); return -1; }
-        if (again_n != st.blob_n || memcmp(again, st.blob, again_n)) {
-            size_t i = 0, n = again_n < st.blob_n ? again_n : st.blob_n;
-            while (i < n && again[i] == st.blob[i]) ++i;
+        size_t an = 0, bn = 0;           /* without the header: it holds the time of saving */
+        const uint8_t *ac = lunar_state_contents(again, again_n, &an), *bc = lunar_state_contents(st.blob, st.blob_n, &bn);
+        if (!ac || !bc || an != bn || memcmp(ac, bc, an)) {
+            size_t i = 0, n = an < bn ? an : bn;
+            while (ac && bc && i < n && ac[i] == bc[i]) ++i;
             fprintf(stderr, "[LUNAR-STATE]   round trip DIFFERS at byte %zu (header %zu, machine %zu)\n",
                     i, sizeof(LunarStateHeader), sizeof(SegaCDMachine));
             st.failed = 1;

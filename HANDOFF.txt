@@ -234,3 +234,9 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   Build:  cd ~/Projects/LunarEternalBlueRecomp; and cmake --build build/native
   Tests:  bash tools/lunar_state_undo_test.sh   (also lunar_state_test.sh, lunar_state_restart_test.sh)
   NEXT: user looks, commits; then step 2 (states that load in the next build; answer A = yes).
+
+## Dec 26 2026 - Step 1 committed (25dffa1). STEP 2 built in code: states load in later builds
+  Old states load too. Tests PASS on Claude's test machine (notes.txt, end). NOT yet built by the user, NOT COMMITTED.
+  RULE: raise LUNAR_STATE_FORMAT (game/lunar_state.c) when a stored field changes its meaning.
+  Proof for any later build: OLD_EXE=<old program> bash tools/lunar_state_restart_test.sh
+  NEXT: user builds, looks, commits; then step 3 (still softening, starts Off).

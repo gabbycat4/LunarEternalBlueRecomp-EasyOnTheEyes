@@ -645,3 +645,23 @@ TESTED there (gcc 11, -O1): self-test 5 points, restart test 2 points, undo test
 MEASURED FOR STEP 2: with only the fingerprint check removed (scratch copy, not in the project), states saved
   by the OLD program and loaded by the step 1 program replayed with every picture, all memory and the sound
   identical (frame 1500 + 300, frame 5100 + 400). Her two old states have the same section sizes as new ones.
+
+Step 1 (above): built, tested by gabbycat4 ("worked great"), committed 25dffa1.
+
+## Dec 26 2026: STEP 2 (save states that load in the next build)
+lunar_state.c: header "LUNST02": format number (LUNAR_STATE_FORMAT = 1), sizes and places of what is stored
+  (state_layout), time of saving; the SHA-256 of the program is gone. Old "LUNST01" states are read as format 1
+  (engine and stored structs unchanged since Dec 1). FM/PSG sizes are checked before anything is changed.
+THE RULE: raise LUNAR_STATE_FORMAT whenever a stored field MEANS something else (engine update, patches/),
+  even if no size changes. Written beside the number in lunar_state.c.
+lunar_slots.c: the date in the menu is the time stored in the state (old states: the file's date).
+Checked: the stored machine has no pointers left in it (listed in host_fields()); audio pipeline, FM, PSG too.
+TESTED on Claude's test machine, every picture + all memory + sound + the capture after the load:
+  saved by v0.1.0 code -> loaded by step 2 (opening; walking -> battle): PASS
+  saved by step 1 -> loaded by step 2 (loading an area): PASS
+  saved by step 2 -> loaded by a "next build" (142 generated images in another order, changed game code): PASS
+  a build with format 2 refuses old and new states ("made by another version"). Undo test: PASS.
+  Copies of her own states (Dec 6 cave, Dec 7 carnival, Dec 26 desert) load and run in the window.
+  NOT tested: an engine update; states moved to a PC with another build of the program (AppImage).
+Her Dec 7 carnival state was replaced in slot 1 by the Dec 26 test; the copy is work/before-step1/states/lunar_state_1.bin.
+Backups: work/before-step2/.
