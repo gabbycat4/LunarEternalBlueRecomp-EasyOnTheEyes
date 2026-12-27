@@ -726,7 +726,7 @@ static const RecompRuntimeUiItem lunar_items[] = {
      "Battles run faster: 2x, 3x or 4x game speed (as fast as your computer allows), the sound sped up too (higher pitch). Only during battles; walking, towns and cutscenes stay normal.",
      RECOMP_RUNTIME_UI_CHOICE, 1, 4, 1, lunar_speed_names, 4, NULL},
     {"lunar.widescreen", "Video", "Widescreen",
-     "16:9: towns, dungeons and the world map show more of the map at both sides; the picture keeps its size. Battles, movies and full-screen menus stay in the middle. High refresh rate only, not in TV mode.",
+     "16:9: towns, dungeons and the world map show more of the map at both sides, people included; the picture keeps its size. In battles the background goes on mirrored. Movies and the title stay in the middle. High refresh rate only, not in TV mode.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 1, 1, lunar_wide_names, 2, NULL},
     {"lunar.high_refresh", "Video", "High refresh rate",
      "Towns, dungeons, the world map and battles move smoothly at your display's refresh rate (e.g. 240 Hz), with the display as the clock. Movies and menus keep the original pictures.",
@@ -933,7 +933,7 @@ static void lunar_usual_settings(SegaCDPresentationSettings *s) {
     s->state_slot = 1;
     s->pixel_perfect = 0;
     s->soften = 1;          /* Light */
-    s->widescreen = 0;      /* Dec 26: Off until people at the sides are done and the user has looked */
+    s->widescreen = 1;      /* Dec 27: 16:9 by default (was Off until people and battles were done and seen) */
     s->still_soften = 2;    /* Dec 26: Medium 40, the user's choice after comparing */
     s->world_dash = 1;      /* Dec 6: user asked for it */
     s->sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */

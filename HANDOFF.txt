@@ -276,3 +276,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   game/lunar_video.c (layers kept for few px, s_keep = last sides), game/lunar_wide.c/.h (lunar_wide_edge). Details: notes.txt.
   NOT COMMITTED: gabbycat4 builds and looks. Backups work/before-step7/.
   NEXT: step 8 (finish): both shapes, TV mode, Pixel-perfect, Smooth scaling on / off, F3 chart, README, version 0.2.0, AppImage.
+
+## Dec 27 2026: v0.2.0 prepared (step 8)
+  Widescreen on by default, no OpenSSL any more, new README with figures (python3 docs/readme_figures.py), release/v0.2.0.md.
+  Played up to the carnival. When she gets further: change it in README.md (top box, "How far has it been played?").
+  Release: build, readelf check, commit, push, make_appimage.sh, start the AppImage, gh release create.

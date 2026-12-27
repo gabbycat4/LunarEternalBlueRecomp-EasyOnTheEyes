@@ -782,7 +782,7 @@ TESTED (VM): layered and plain sides 0 px different in 1,240 still frames; SIDES
 NOT SEEN: magic that shakes the screen or replaces the background, bosses, talking in a battle. Shaking is handled line by
   line in the code, but untested. If the background is replaced, the sides go black and are counted in SIDES GONE.
 
-Step 6: built, "it looks amazing", committed 17af50e. battle-wide1.txt: 12,793 battle frames, SIDES GONE 0. No boss seen yet.
+Step 6: built, "it looks amazing", committed 17af50e. battle-wide1.txt: 12,793 battle frames, SIDES GONE 0. No boss seen yet. (41 late pictures at 01:40:48: a screenshot.)
 
 ## Dec 27 2026: STEP 7 (menus, shops, movies in widescreen)
 MEASURED (robot, every game frame: what lies at the sides, how bright the picture is): town, a weapon shop with buying,
@@ -799,3 +799,18 @@ FIXED (lunar_video.c, lunar_wide.c): a, b: with widescreen on, a proven map or b
   Exit lines: "redrawn in the middle of the picture kept their sides", "last sides kept in".
 TESTED (VM): afterwards 0 visible changes in all runs; Off 150 of 150 and town 117 of 117 pictures the same as 17af50e.
 NOT SEEN: inns, saving at a statue, story scenes on a map later in the game, movies in the middle of the game.
+
+Step 7: built, committed d54439d. menus-wide1.txt: 107,588 pictures at 240 Hz, 0 dropped; SIDES GONE 0 in 21,552 map frames
+  and 18,481 battle frames; last sides kept in 141.
+
+## Dec 27 2026: STEP 8 (v0.2.0)
+WIDESCREEN IS NOW ON BY DEFAULT (presentation.c, s->widescreen = 1). A settings file that has the row keeps its value.
+FOUND: v0.1.0 needed libcrypto.so.4 (OpenSSL 4, picked up by itself from CachyOS), so it could not start on systems with
+  OpenSSL 3. CMakeLists.txt: CMAKE_DISABLE_FIND_PACKAGE_OpenSSL TRUE. The engine's own SHA-256 is used instead; the start
+  takes about 2 s longer on the VM (1.5 -> 3.5 s). CHECK BEFORE A RELEASE: readelf -d build/native/runtime/LunarRecomp | grep NEEDED
+  = only SDL2, stdc++, m, gcc_s, c.
+TESTED (VM window, a town, from a state): 16:9, Off, Pixel-perfect, Smooth scaling off, High refresh off, Still softening off,
+  TV 60 Hz, TV fill (old shape in both), F3 chart; screens 16:9, 4:3, 16:10, 21:9; F1 menu in all. Fresh settings: 16:9.
+  An old settings file without the row: 16:9 too. launcher --version 0.2.0.
+NOT TESTED: the AppImage on another system; frame times on the TV with this version.
+README rewritten (like Final Fantasy II's), figures by docs/readme_figures.py -> docs/images/. Release text release/v0.2.0.md.

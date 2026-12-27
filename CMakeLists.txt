@@ -24,6 +24,9 @@ set(SEGACD_GAME_SOURCES
     game/presentation.c game/presentation_ui.c game/lunar_motion.c game/lunar_video.c game/lunar_wide.c game/lunar_mods.c game/lunar_ff.c game/lunar_state.c game/lunar_slots.c game/lunar_pad.c)
 list(TRANSFORM SEGACD_GAME_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+# The engine would use the system's OpenSSL just to check the disc image. The AppImage then starts only where the
+# same OpenSSL version is installed (v0.1.0 needed libcrypto.so.4). Its own SHA-256 does the same job.
+set(CMAKE_DISABLE_FIND_PACKAGE_OpenSSL TRUE)
 # Menu library with our own small patch (green / yellow values, the note over the picture). The first
 # declaration wins, so this one is used instead of the engine's (runner/cd/recomp_ui.cmake): keep the
 # same repository and commit as there. An own copy (-DSEGACD_RECOMP_UI_ROOT=...) must have the patch.

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 372" role="img" aria-label="Chart: the game moves the map 2 pixels every fourth picture; the port moves it half a pixel in every picture" font-family="Inter,-apple-system,Segoe UI,Helvetica,Arial,sans-serif"><title>Chart: the game moves the map 2 pixels every fourth picture; the port moves it half a pixel in every picture</title><rect width="920" height="372" rx="12" fill="#191919"/>
+<text x="28.0" y="38.0" font-size="20" fill="#f2f2f0" text-anchor="start" font-weight="600">240 pictures out of 60: the map glides</text>
+<text x="28.0" y="62.0" font-size="14" fill="#a8a7a2" text-anchor="start" font-weight="400">Walking at 2 game pixels per frame, on a 240 Hz screen. One dot is one picture on the screen.</text>
+<line x1="78.0" y1="302.0" x2="878.0" y2="302.0" stroke="#303030" stroke-width="1"/>
+<text x="68.0" y="307.0" font-size="13" fill="#a8a7a2" text-anchor="end" font-weight="400">0</text>
+<line x1="78.0" y1="244.9" x2="878.0" y2="244.9" stroke="#303030" stroke-width="1"/>
+<text x="68.0" y="249.9" font-size="13" fill="#a8a7a2" text-anchor="end" font-weight="400">4</text>
+<line x1="78.0" y1="187.7" x2="878.0" y2="187.7" stroke="#303030" stroke-width="1"/>
+<text x="68.0" y="192.7" font-size="13" fill="#a8a7a2" text-anchor="end" font-weight="400">8</text>
+<line x1="78.0" y1="130.6" x2="878.0" y2="130.6" stroke="#303030" stroke-width="1"/>
+<text x="68.0" y="135.6" font-size="13" fill="#a8a7a2" text-anchor="end" font-weight="400">12</text>
+<text x="78.0" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">0</text>
+<text x="211.3" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">4</text>
+<text x="344.7" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">8</text>
+<text x="478.0" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">12</text>
+<text x="611.3" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">16</text>
+<text x="744.7" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">20</text>
+<text x="878.0" y="324.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">24</text>
+<text x="478.0" y="348.0" font-size="13" fill="#a8a7a2" text-anchor="middle" font-weight="400">pictures on the screen (240 a second)</text>
+<text x="78.0" y="110.0" font-size="13" fill="#a8a7a2" text-anchor="start" font-weight="400">how far the map has moved, in game pixels</text>
+<polyline points="78.0,302.0 111.3,302.0 111.3,302.0 144.7,302.0 144.7,302.0 178.0,302.0 178.0,302.0 211.3,302.0 211.3,273.4 244.7,273.4 244.7,273.4 278.0,273.4 278.0,273.4 311.3,273.4 311.3,273.4 344.7,273.4 344.7,244.9 378.0,244.9 378.0,244.9 411.3,244.9 411.3,244.9 444.7,244.9 444.7,244.9 478.0,244.9 478.0,216.3 511.3,216.3 511.3,216.3 544.7,216.3 544.7,216.3 578.0,216.3 578.0,216.3 611.3,216.3 611.3,187.7 644.7,187.7 644.7,187.7 678.0,187.7 678.0,187.7 711.3,187.7 711.3,187.7 744.7,187.7 744.7,159.1 778.0,159.1 778.0,159.1 811.3,159.1 811.3,159.1 844.7,159.1 844.7,159.1 878.0,159.1 878.0,130.6" fill="none" stroke="#d28e05" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="78.0,302.0 111.3,294.9 144.7,287.7 178.0,280.6 211.3,273.4 244.7,266.3 278.0,259.1 311.3,252.0 344.7,244.9 378.0,237.7 411.3,230.6 444.7,223.4 478.0,216.3 511.3,209.1 544.7,202.0 578.0,194.9 611.3,187.7 644.7,180.6 678.0,173.4 711.3,166.3 744.7,159.1 778.0,152.0 811.3,144.9 844.7,137.7 878.0,130.6" fill="none" stroke="#338ced" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="78.0" cy="302.0" r="4" fill="#338ced"/>
+<circle cx="111.3" cy="294.9" r="4" fill="#338ced"/>
+<circle cx="144.7" cy="287.7" r="4" fill="#338ced"/>
+<circle cx="178.0" cy="280.6" r="4" fill="#338ced"/>
+<circle cx="211.3" cy="273.4" r="4" fill="#338ced"/>
+<circle cx="244.7" cy="266.3" r="4" fill="#338ced"/>
+<circle cx="278.0" cy="259.1" r="4" fill="#338ced"/>
+<circle cx="311.3" cy="252.0" r="4" fill="#338ced"/>
+<circle cx="344.7" cy="244.9" r="4" fill="#338ced"/>
+<circle cx="378.0" cy="237.7" r="4" fill="#338ced"/>
+<circle cx="411.3" cy="230.6" r="4" fill="#338ced"/>
+<circle cx="444.7" cy="223.4" r="4" fill="#338ced"/>
+<circle cx="478.0" cy="216.3" r="4" fill="#338ced"/>
+<circle cx="511.3" cy="209.1" r="4" fill="#338ced"/>
+<circle cx="544.7" cy="202.0" r="4" fill="#338ced"/>
+<circle cx="578.0" cy="194.9" r="4" fill="#338ced"/>
+<circle cx="611.3" cy="187.7" r="4" fill="#338ced"/>
+<circle cx="644.7" cy="180.6" r="4" fill="#338ced"/>
+<circle cx="678.0" cy="173.4" r="4" fill="#338ced"/>
+<circle cx="711.3" cy="166.3" r="4" fill="#338ced"/>
+<circle cx="744.7" cy="159.1" r="4" fill="#338ced"/>
+<circle cx="778.0" cy="152.0" r="4" fill="#338ced"/>
+<circle cx="811.3" cy="144.9" r="4" fill="#338ced"/>
+<circle cx="844.7" cy="137.7" r="4" fill="#338ced"/>
+<circle cx="878.0" cy="130.6" r="4" fill="#338ced"/>
+<line x1="28.0" y1="87.0" x2="50.0" y2="87.0" stroke="#d28e05" stroke-width="3"/>
+<text x="58.0" y="92.0" font-size="14" fill="#f2f2f0" text-anchor="start" font-weight="400">the game</text>
+<line x1="134.8" y1="87.0" x2="156.8" y2="87.0" stroke="#338ced" stroke-width="3"/>
+<text x="164.8" y="92.0" font-size="14" fill="#f2f2f0" text-anchor="start" font-weight="400">this port</text>
+</svg>

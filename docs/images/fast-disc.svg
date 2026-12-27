@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" role="img" aria-label="Bar chart: going into a battle 3.4 seconds before and 2.3 after; back to the map 6.2 before and 5.1 after; share of play time spent waiting 29 percent before and 19 after" font-family="Inter,-apple-system,Segoe UI,Helvetica,Arial,sans-serif"><title>Bar chart: going into a battle 3.4 seconds before and 2.3 after; back to the map 6.2 before and 5.1 after; share of play time spent waiting 29 percent before and 19 after</title><rect width="920" height="300" rx="12" fill="#191919"/>
+<text x="28.0" y="38.0" font-size="20" fill="#f2f2f0" text-anchor="start" font-weight="600">Fast disc loading: less waiting around battles</text>
+<text x="28.0" y="62.0" font-size="14" fill="#a8a7a2" text-anchor="start" font-weight="400">Measured while playing, with the original drive speed and with fast loading.</text>
+<text x="28.0" y="120.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="600">Into a battle</text>
+<rect x="28.0" y="136.0" width="125.8" height="28.0" rx="4" fill="#d28e05" fill-opacity="1"/>
+<text x="163.8" y="155.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="400">3.4 s</text>
+<rect x="28.0" y="176.0" width="85.1" height="28.0" rx="4" fill="#338ced" fill-opacity="1"/>
+<text x="123.1" y="195.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="400">2.3 s</text>
+<text x="328.0" y="120.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="600">Back to the map</text>
+<rect x="328.0" y="136.0" width="229.4" height="28.0" rx="4" fill="#d28e05" fill-opacity="1"/>
+<text x="567.4" y="155.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="400">6.2 s</text>
+<rect x="328.0" y="176.0" width="188.7" height="28.0" rx="4" fill="#338ced" fill-opacity="1"/>
+<text x="526.7" y="195.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="400">5.1 s</text>
+<text x="628.0" y="120.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="600">Share of the time spent waiting</text>
+<rect x="628.0" y="136.0" width="185.6" height="28.0" rx="4" fill="#d28e05" fill-opacity="1"/>
+<text x="823.6" y="155.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="400">29 %</text>
+<rect x="628.0" y="176.0" width="121.6" height="28.0" rx="4" fill="#338ced" fill-opacity="1"/>
+<text x="759.6" y="195.0" font-size="15" fill="#f2f2f0" text-anchor="start" font-weight="400">19 %</text>
+<line x1="28.0" y1="87.0" x2="50.0" y2="87.0" stroke="#d28e05" stroke-width="3"/>
+<text x="58.0" y="92.0" font-size="14" fill="#f2f2f0" text-anchor="start" font-weight="400">original speed</text>
+<line x1="180.4" y1="87.0" x2="202.4" y2="87.0" stroke="#338ced" stroke-width="3"/>
+<text x="210.4" y="92.0" font-size="14" fill="#f2f2f0" text-anchor="start" font-weight="400">fast seek + read</text>
+<text x="28.0" y="256.0" font-size="13" fill="#a8a7a2" text-anchor="start" font-weight="400">What is left of the way back is mostly the game’s own: the results of the battle and its pauses.</text>
+</svg>
