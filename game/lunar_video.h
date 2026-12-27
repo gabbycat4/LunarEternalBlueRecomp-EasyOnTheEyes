@@ -58,6 +58,9 @@ void lunar_video_set_view_side(int side);
 double lunar_video_view_shift(double phase);
 /* Only the sides of the latest frame, for a picture shown without layers (F1 menu open). */
 int lunar_video_sides(LunarLayer *out, int max);
+/* Battle sides for a picture shown without layers (Battle speed 2x and up, single frames):
+ * LUNAR_WIDE_SIDE x 224 px, side 0 = left, 1 = right. NULL = none. */
+const uint32_t *lunar_video_plain_side(int side);
 /* Layers of the latest frame for the picture at phase 0 (previous camera)
  * .. 1 (latest camera). Returns the count, or 0 = present the game's own
  * picture (not a field frame, a cut, a failed check, ...). */

@@ -31,6 +31,10 @@ LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t
 /* Tile word of the map, ready for the video chip. plane 0 = B (ground), 1 = A. tx, ty in
  * 8 px tiles. Outside the map: 0 and *inside = 0. */
 uint16_t lunar_wide_tile(const uint8_t *word, int plane, int tx, int ty, int *inside);
+/* Battles (step 6): is the 272 x 256 background in memory the one in the video chip? Everything but
+ * the boxes inside it must be the same. 1 = yes, 2 = not quite, but it was proven for this battle. */
+enum { LUNAR_BATTLE_W = 272, LUNAR_BATTLE_H = 256 };
+int  lunar_wide_battle(const GVDP *v, const uint8_t *word, int width, int height);
 void lunar_wide_forget(void);                 /* after a save-state load */
 /* Plane pixel bytes of the map as the video chip gives them (64 = opaque, 128 = high priority,
  * low 6 bits = colour) for w x h px from map px (x, y). Outside the map: 0. */

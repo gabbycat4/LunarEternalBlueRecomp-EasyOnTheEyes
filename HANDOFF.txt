@@ -265,3 +265,9 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   The game sends people up to 80 px outside by itself; further out the last look is drawn. Details: notes.txt.
   NOT COMMITTED: gabbycat4 builds and looks. Backups work/before-step5/. Pictures work/measure/step5/.
   NEXT: step 6 (battles): collect 5-6 backgrounds, pictures of mirrored / repeated / black sides, she chooses D.
+
+## Dec 27 2026 - Step 5 committed (50cf657). STEP 6 built in code: battles in widescreen, sides mirrored (D = 2)
+  game/lunar_wide.c/.h (lunar_wide_battle), game/lunar_video.c/.h (battle_sides, plain_sides), game/presentation.c
+  (draw_plain_sides). Details: notes.txt. NOT COMMITTED: gabbycat4 builds and looks. Backups work/before-step6/.
+  Watch: bosses, shaking or screen-filling magic (exit line "widescreen battles", SIDES GONE).
+  NEXT: step 7 (menus, shops, movies: black sides, answer C): check that nothing blinks at the changes.

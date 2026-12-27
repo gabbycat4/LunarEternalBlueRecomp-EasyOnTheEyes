@@ -761,3 +761,23 @@ TESTED (VM): 8 places with the robot. Every side person followed from frame to f
   identical to c8d4f6f. The middle's check columns identical. Real window: town.
 KNOWN: somebody the game has not sent once since the map or state was loaded, far left at the RIGHT end of a map, appears
   about 62 px inside the wide picture when you come nearer. NOT tested: story scenes, shops, her PC, her eyes.
+
+Step 5: built, "it looked good", committed 50cf657.
+
+## Dec 27 2026: STEP 6 (battles in widescreen), answer D = 2 (mirrored). Widescreen still starts OFF
+MEASURED (about 14,000 battle frames: attacks, thunder magic, items, tactics, start and end; two backgrounds):
+  - In a battle Word RAM $1F100 holds the whole background, 272 x 256 px, blocks at $26200 like the maps ($18000 = $8010).
+    Plane B is the same in every frame except under the boxes, and the boxes never reach columns 0 or 31.
+  - Plane B columns 34..63 hold the background once more, two rows higher, never covered: a second proof.
+  - The picture shows rows 16..239 (scroll 16); at the start it slides from 0 to 16 while it fades in. Magic changes colours.
+  - No battle background found on the disc is wider than 272 px (files M00..M4F.GRP; reader in ~/Projects/LunarEB_plan/battle-tools/).
+BUILT: lunar_wide.c lunar_wide_battle() proves it; lunar_video.c battle_sides() makes the two strips (mirrored at the
+  background's own ends, so the 16 real px at the right are used first), same treatment and glide as the middle.
+  plain_sides() + presentation.c draw_plain_sides(): the same for pictures without layers (Battle speed 2x and up, F1 there).
+  Sprites that reach over the old edge are drawn on. Exit line "widescreen battles: ... SIDES GONE n".
+  Found in the window test: at 2x a frame that was not meant to be shown sometimes is; its sides would have been black for
+  one picture. So the sides are built for every battle frame (0.19 ms on the VM).
+TESTED (VM): layered and plain sides 0 px different in 1,240 still frames; SIDES GONE 0; Off: 150 of 150 pictures the same
+  as 50cf657 (with a battle); town with widescreen 117 of 117 the same. Window at 2x with the F1 menu.
+NOT SEEN: magic that shakes the screen or replaces the background, bosses, talking in a battle. Shaking is handled line by
+  line in the code, but untested. If the background is replaced, the sides go black and are counted in SIDES GONE.

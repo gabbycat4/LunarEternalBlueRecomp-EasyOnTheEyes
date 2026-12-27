@@ -37,7 +37,8 @@ uint16_t lunar_wide_tile(const uint8_t *word, int plane, int tx, int ty, int *in
 /* Place of the picture in the map = scroll + offset. The offset (where the game started to
  * fill the 64 x 32 tile strip) stays the same for as long as a map is shown. */
 static struct { int known, w, h, ox, oy; } s_at;
-void lunar_wide_forget(void) { s_at.known = 0; }
+static uint64_t s_battle;                      /* the proven battle background, 0 = none */
+void lunar_wide_forget(void) { s_at.known = 0; s_battle = 0; }
 
 static void compare(const GVDP *v, const uint8_t *word, int W, int H, int sx, int sy, int mx, int my,
                     LunarWideFrame *o)
@@ -104,6 +105,25 @@ LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t
         s_at.known = 1; s_at.w = bw; s_at.h = bh; s_at.ox = mod(o->x - bx, 512); s_at.oy = mod(o->y - by, 256);
     } else if (o->relearned) o->state = LUNAR_WIDE_DIFFERENT;    /* a new place counts only when exact */
     return o->state;
+}
+
+/* A battle keeps its background, 17 x 16 blocks, at MAP_B; plane B holds it in columns 0..33 with the
+ * boxes drawn over columns 1..30, and once more, never covered, in columns 34..63, two rows higher. */
+int lunar_wide_battle(const GVDP *v, const uint8_t *word, int W, int H)
+{
+    if (W != 256 || H != 224 || (v->reg[16] & 0x33u) != 0x01u || be16(word + MAP_A) != 0x8010u || be16(word + MAP_A + 2) != 16 ||
+        be16(word + MAP_B) != 0x8011u || be16(word + MAP_B + 2) != 16) return 0;
+    uint32_t base = ((uint32_t)v->reg[4] & 7u) << 13;
+    uint64_t id = 14695981039346656037ull;
+    int edge = 0, copy = 0, in;
+    for (int i = 0; i < 17 * 16 * 2; ++i) id = (id ^ word[MAP_B + 4 + i]) * 1099511628211ull;
+    for (int r = 0; r < 32; ++r) for (int c = 0; c < 34; ++c) {
+        unsigned t = lunar_wide_tile(word, 0, c, r, &in);
+        if (c == 0 || c > 30) edge += t != be16(&v->vram[(base + (uint32_t)(r * 64 + c) * 2u) & 0xFFFFu]);
+        if (c < 30 && r >= 2) copy += t != be16(&v->vram[(base + (uint32_t)((r - 2) * 64 + 34 + c) * 2u) & 0xFFFFu]);
+    }
+    if (!edge && !copy) { s_battle = id; return 1; }
+    return id == s_battle && (edge <= 64 || copy <= 450) ? 2 : 0;
 }
 
 void lunar_wide_pixels(const GVDP *v, const uint8_t *word, int plane, int x, int y, int w, int h, uint8_t *out, int stride)

@@ -72,6 +72,7 @@ struct SegaCDPresentation {
     SDL_Texture *lay_tex[LUNAR_LAYER_SLOTS];
     int lay_tw[LUNAR_LAYER_SLOTS], lay_th[LUNAR_LAYER_SLOTS];
     uint64_t lay_ver[LUNAR_LAYER_SLOTS];
+    SDL_Texture *side_tex;                    /* battle sides beside a picture without layers */
     SDL_Texture *sharp_tex;                   /* Smooth scaling: whole-number-size picture, stretched linearly */
     int sharp_w, sharp_h, sharp_k, sharp_said;
     /* Still softening (Dec 26, from Mystic Quest / Ninja Gaiden): see still_step(). */
@@ -1118,6 +1119,7 @@ void segacd_presentation_destroy(SegaCDPresentation *presentation) {
     }
     for (int i = 0; i < LUNAR_LAYER_SLOTS; ++i) if (presentation->lay_tex[i]) SDL_DestroyTexture(presentation->lay_tex[i]);
     if (presentation->sharp_tex) SDL_DestroyTexture(presentation->sharp_tex);
+    if (presentation->side_tex) SDL_DestroyTexture(presentation->side_tex);
     if (presentation->note_tex) SDL_DestroyTexture(presentation->note_tex);
     late_flush(presentation);
     if (presentation->still_pics) fprintf(stderr, "[LUNAR-PRESENT] still softening: %llu pictures, full %llu, none (map moving) %llu, in between %llu\n", presentation->still_pics, presentation->still_full, presentation->still_none, presentation->still_pics - presentation->still_full - presentation->still_none);
@@ -1149,6 +1151,7 @@ int segacd_presentation_handle_event(SegaCDPresentation *presentation,
         for(int i=0;i<LUNAR_LAYER_SLOTS;++i){if(presentation->lay_tex[i])SDL_DestroyTexture(presentation->lay_tex[i]);
             presentation->lay_tex[i]=NULL;presentation->lay_ver[i]=0;}
         if(presentation->sharp_tex){SDL_DestroyTexture(presentation->sharp_tex);presentation->sharp_tex=NULL;}
+        if(presentation->side_tex){SDL_DestroyTexture(presentation->side_tex);presentation->side_tex=NULL;}
         if(presentation->note_tex){SDL_DestroyTexture(presentation->note_tex);presentation->note_tex=NULL;}
         presentation->note_until=0;
         still_free(presentation);
@@ -1723,6 +1726,30 @@ static int present_layered(SegaCDPresentation *p, int width, int height)
     return 1;
 }
 
+/* A battle shown without layers (Battle speed 2x and up): its sides, both in one texture. */
+static int draw_plain_sides(SegaCDPresentation *p, int left, int width, int height)
+{
+    enum { S = LUNAR_WIDE_SIDE };
+    const uint32_t *px[2] = {lunar_video_plain_side(0), lunar_video_plain_side(1)};
+    if (!px[0] || !px[1] || width != 256 || height != 224) return 0;
+    if (!p->side_tex) {
+        p->side_tex = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 2 * S, 224);
+        if (!p->side_tex) return 0;
+        SDL_SetTextureBlendMode(p->side_tex, SDL_BLENDMODE_NONE);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+        SDL_SetTextureScaleMode(p->side_tex, SDL_ScaleModeNearest);
+#endif
+    }
+    for (int s = 0; s < 2; ++s) {
+        SDL_Rect r = {s * S, 0, S, 224}, at = {s ? left + width : left - S, 0, S, 224};
+        if (SDL_UpdateTexture(p->side_tex, &r, px[s], S * (int)sizeof(uint32_t)) != 0) return 0;
+        int cut = at.x < 0 ? -at.x : 0;                          /* a narrower window: the part next to the picture */
+        if (cut) { r.x += cut; r.w -= cut; at.x = 0; at.w -= cut; }
+        if (s && at.w > left) { r.w = at.w = left; }
+        if (r.w > 0 && SDL_RenderCopy(p->renderer, p->side_tex, &r, &at) != 0) return 0;
+    }
+    return 1;
+}
 /* The game's own picture in the middle of the frame; behind the F1 menu the sides stay, dimmed like the rest. */
 static int plain_compose(SegaCDPresentation *p, SDL_Texture *t, int width, int height, int view, int menu)
 {
@@ -1732,8 +1759,9 @@ static int plain_compose(SegaCDPresentation *p, SDL_Texture *t, int width, int h
     if (menu && in.x > 0) {
         LunarLayer L[LUNAR_LAYER_SLOTS];
         int n = lunar_video_sides(L, LUNAR_LAYER_SLOTS);
-        if (n > 0 && upload_layers(p, L, n)) {
-            place_layers(p, L, n, in.x, width, height);
+        if (n > 0 && upload_layers(p, L, n)) place_layers(p, L, n, in.x, width, height);
+        else n = draw_plain_sides(p, in.x, width, height);
+        if (n > 0) {
             SDL_SetRenderDrawBlendMode(p->renderer, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 130);      /* recomp-ui's own shade */
             SDL_Rect all = {0, 0, view, height};
@@ -1741,7 +1769,7 @@ static int plain_compose(SegaCDPresentation *p, SDL_Texture *t, int width, int h
             SDL_SetRenderDrawBlendMode(p->renderer, SDL_BLENDMODE_NONE);
             SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255);
         }
-    }
+    } else if (in.x > 0) draw_plain_sides(p, in.x, width, height);
     return ok && (in.x ? SDL_RenderCopyF(p->renderer, t, NULL, &at) : SDL_RenderCopy(p->renderer, t, NULL, NULL)) == 0;
 }
 /* ... into the window: as it is, or (still != NULL) from the still softening targets. */
