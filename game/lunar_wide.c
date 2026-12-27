@@ -64,6 +64,26 @@ static void compare(const GVDP *v, const uint8_t *word, int W, int H, int sx, in
     }
 }
 
+uint64_t lunar_wide_edge(const GVDP *v, int W, int H)
+{
+    uint64_t id = 14695981039346656037ull;
+    uint32_t hs = ((uint32_t)v->reg[13] & 0x3Fu) << 10;
+    #define MIX(x) (id = (id ^ (uint64_t)(x)) * 1099511628211ull)
+    MIX(W); MIX(H); MIX(v->reg[2]); MIX(v->reg[4]); MIX(v->reg[11] & 7u); MIX(v->reg[16]);
+    for (int p = 0; p < 2; ++p) {
+        uint32_t base = p ? ((uint32_t)v->reg[2] & 0x38u) << 10 : ((uint32_t)v->reg[4] & 7u) << 13;
+        int sx = mod(-(int)be16(&v->vram[(hs + (p ? 0 : 2)) & 0xFFFFu]), 512), sy = mod(v->vsram[p ? 0 : 1], 256);
+        int cols = (W + (sx & 7) + 7) / 8, rows = (H + (sy & 7) + 7) / 8;
+        MIX(sx); MIX(sy);
+        for (int r = 0; r < rows; ++r) for (int c = 0; c < cols; ++c) {
+            if (c && c < cols - 1 && r < rows - 1) continue;
+            MIX(be16(&v->vram[(base + (uint32_t)(((sy / 8 + r) & 31) * 64 + ((sx / 8 + c) & 63)) * 2u) & 0xFFFFu]));
+        }
+    }
+    #undef MIX
+    return id;
+}
+
 LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t *prg, int W, int H, LunarWideFrame *o)
 {
     int bw, bh;

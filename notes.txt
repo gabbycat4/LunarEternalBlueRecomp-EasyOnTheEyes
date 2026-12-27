@@ -781,3 +781,21 @@ TESTED (VM): layered and plain sides 0 px different in 1,240 still frames; SIDES
   as 50cf657 (with a battle); town with widescreen 117 of 117 the same. Window at 2x with the F1 menu.
 NOT SEEN: magic that shakes the screen or replaces the background, bosses, talking in a battle. Shaking is handled line by
   line in the code, but untested. If the background is replaced, the sides go black and are counted in SIDES GONE.
+
+Step 6: built, "it looks amazing", committed 17af50e. battle-wide1.txt: 12,793 battle frames, SIDES GONE 0. No boss seen yet.
+
+## Dec 27 2026: STEP 7 (menus, shops, movies in widescreen)
+MEASURED (robot, every game frame: what lies at the sides, how bright the picture is): town, a weapon shop with buying,
+  carnival, cave, world map, manor, battles, all field menus; boot, title, load screen, first 8,000 frames of the new game story.
+  - Lunar's menus and shops are boxes inside the map: the sides stay the map. Black sides (answer C) only for the title,
+    the load screen at the start and the story pictures; those begin and end on a black screen.
+  - THREE BLINKS FOUND, all with the sides black beside a bright picture:
+    a) 1 frame: a menu icon redrawn while the picture was drawn (4 px different: the layers were refused).
+    b) 1 frame: a menu closing on the world map (2,263 px, the same reason).
+    c) 3 seconds: Load in the game's own menu erases the map from memory while "Loading.." stays on the screen.
+FIXED (lunar_video.c, lunar_wide.c): a, b: with widescreen on, a proven map or battle keeps its layers when at most 600 px
+  differ, or for up to 2 frames in a row. c: lunar_wide_edge(): while the picture's edge is the same, the last sides stay
+  (kept as colour numbers, so they fade with the picture), until the first black frame.
+  Exit lines: "redrawn in the middle of the picture kept their sides", "last sides kept in".
+TESTED (VM): afterwards 0 visible changes in all runs; Off 150 of 150 and town 117 of 117 pictures the same as 17af50e.
+NOT SEEN: inns, saving at a statue, story scenes on a map later in the game, movies in the middle of the game.

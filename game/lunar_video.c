@@ -706,7 +706,8 @@ static void soften_layer(uint32_t *px, int W, int H, int stride, int alpha_layer
  * inside it with the picture's edge still the map's (lunar_wide.c). Measured over 48,000 frames
  * in 8 places: true for every map picture that is not black; the memory changes to the next map
  * only on black. If it ever is not, the last sides are kept for that frame and counted. */
-static int s_wide, s_side_seen, s_side_y;
+#define SIDE_FEW 600                              /* px of 57,344 */
+static int s_wide, s_side_seen, s_side_y; static unsigned long long s_side_few, s_side_few_max; static int s_side_run;
 static const SegaCDMachine *s_mach;
 static unsigned long long s_side_frames, s_side_held, s_side_gone, s_seam_px, s_seam_bad, s_seam_first;
 static unsigned long long s_side_none;
@@ -802,6 +803,8 @@ static void battle_sides(const VVFrame *f)            /* the strips for the laye
     }
     BO->side_ok = 2; s_side_seen = 0; s_side_exact = 0; s_side_t = 0;
 }
+/* The last proven sides as colour numbers, so that kept sides still fade with the picture. */
+static struct { LunarWideFrame w; uint64_t edge; int now; uint8_t side[2][2][LH * SW], row[2][2][VM * VV_W]; } s_keep;
 static void build_sides(const VVFrame *f, const uint32_t *pal)
 {
     LunarWideFrame w;
@@ -810,17 +813,19 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
     BO->side_ok = 0; BO->bat = 0;
     if (!s_wide || !s_mach) { s_side_seen = 0; return; }
     if (s_bat_state) { battle_sides(f); return; }
+    double t0 = now_ms();
+    uint64_t edge = lunar_wide_edge(v, f->width, H);
+    s_keep.now = 0;
     if (lunar_wide_find(v, s_mach->devices.word, s_mach->devices.prg, f->width, H, &w) < LUNAR_WIDE_COVERED) {
         if (v->reg[1] & 0x40u) for (int i = 0; i < 64 && dark; ++i) dark = (v->cram[i] & 0x1FFu) == 0;
-        if (s_side_seen && !dark && w.state == LUNAR_WIDE_DIFFERENT && s_side_held < 1000000) {
-            memcpy(BO->side, s_out[s_bi ^ 1].side, sizeof BO->side); memcpy(BO->side_full, s_out[s_bi ^ 1].side_full, sizeof BO->side_full);
-            memcpy(BO->side_w, s_out[s_bi ^ 1].side_w, sizeof BO->side_w); BO->map_x = s_out[s_bi ^ 1].map_x; BO->map_w = s_out[s_bi ^ 1].map_w;
-            BO->side_ok = 1; ++s_side_held;
-        } else { s_side_gone += s_side_seen && !dark; s_side_seen = 0; s_side_none += !dark && w.state == LUNAR_WIDE_DIFFERENT; }
-        return;
-    }
-    static uint8_t px[2][LH * SW];
-    double t0 = now_ms();
+        /* The game's own Load erases the map while its picture stays for 3 s: same edge = same place.
+         * Until the first black picture; what comes after it is something new. */
+        if (!s_side_seen || dark || (edge != s_keep.edge && w.state != LUNAR_WIDE_DIFFERENT)) {
+            s_side_gone += s_side_seen && !dark; s_side_seen = 0; s_side_none += !dark && w.state == LUNAR_WIDE_DIFFERENT;
+            return;
+        }
+        w = s_keep.w; s_keep.now = 1; ++s_side_held;
+    } else { s_keep.w = w; s_keep.edge = edge; }
     int h = H + 2 * VM;
     BO->map_x = w.x; BO->map_w = w.map_w; s_side_y = w.y;
     for (int s = 0; s < 2; ++s) {
@@ -831,7 +836,8 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
         if (sw > 2 * LUNAR_WIDE_SIDE) sw = 2 * LUNAR_WIDE_SIDE;
         BO->side_w[s] = sw;
         int n = sw + VM + SO, x = w.x + (s ? f->width - SO : -sw - VM), y = w.y - VM;
-        for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, x, y, n, h, px[p], SW);
+        uint8_t (*px)[LH * SW] = s_keep.side[s];
+        if (!s_keep.now) for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, x, y, n, h, px[p], SW);
         uint32_t *B0 = BO->side[s][0], *A0 = BO->side[s][1], *B2 = BO->side[s][2], *A2 = BO->side[s][3];
         uint32_t back = argb(pal, v->reg[7] & 63u);
         int full[4] = {1, 0, 0, 0};
@@ -850,9 +856,9 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
             memcpy(&mid[l][j * LW + (s ? f->width + VM : 0)], &BO->side[s][l][j * SW + (s ? SO : sw)], VM * sizeof(uint32_t));
     }
     for (int e = 0; e < 2; ++e) {                    /* and above / below the picture */
-        static uint8_t row[2][VM * VV_W];
+        uint8_t (*row)[VM * VV_W] = s_keep.row[e];
         int y0 = e ? H : -VM;
-        for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, w.x, w.y + y0, f->width, VM, row[p], VV_W);
+        if (!s_keep.now) for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, w.x, w.y + y0, f->width, VM, row[p], VV_W);
         for (int j = 0; j < VM; ++j) for (int x = 0; x < f->width; ++x) {
             int l = (y0 + j + VM) * LW + x + VM, in = w.y + y0 + j >= 0 && w.y + y0 + j < w.map_h;
             unsigned a = row[1][j * VV_W + x], b = row[0][j * VV_W + x];
@@ -863,7 +869,7 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
     }
     s_nonempty[1] |= BO->side_full[0][1] | BO->side_full[1][1]; s_nonempty[4] |= BO->side_full[0][3] | BO->side_full[1][3];
     s_side_ms += s_side_t = now_ms() - t0;
-    BO->side_ok = 2; s_side_seen = 1; s_side_exact = w.state == LUNAR_WIDE_EXACT; ++s_side_frames;
+    BO->side_ok = 2; s_side_seen = 1; s_side_exact = !s_keep.now && w.state == LUNAR_WIDE_EXACT; ++s_side_frames;
 }
 /* PEOPLE AT THE SIDES (Dec 26). Measured in the sprite table: the game keeps sending people until
  * they are about 80 px left and 128 px right of the picture, with their graphics loaded; only the
@@ -893,12 +899,15 @@ static void kept_people(const VVFrame *f, const uint32_t *pal)
     if (BO->side_ok != 2 || BO->bat) return;          /* the map's place is known for this frame */
     const GVDP *v = &f->vdp;
     const uint8_t *word = s_mach->devices.word;
-    int W = f->width, H = f->height, rx[PEOPLE], ry[PEOPLE], in[PEOPLE], seen = 0;
+    static int rx[PEOPLE], ry[PEOPLE], in[PEOPLE];   /* kept: while the map is gone from memory, the last places */
+    int W = f->width, H = f->height, seen = 0;
     uint64_t map = (uint64_t)BO->map_w * 1000003u;
-    for (int i = 0; i < 256; ++i) map = (map ^ word[0x18000 + i] ^ (uint64_t)word[0x1F100 + i] << 8) * 1099511628211ull;
+    if (s_keep.now) map = s_look_map;
+    else for (int i = 0; i < 256; ++i) map = (map ^ word[0x18000 + i] ^ (uint64_t)word[0x1F100 + i] << 8) * 1099511628211ull;
     if (map != s_look_map) { memset(s_look, 0, sizeof s_look); s_look_map = map; }
     for (int k = 0; k < PEOPLE; ++k) {
         const uint8_t *r = word + 0x2E350 + k * 0xF8;
+        if (s_keep.now) { s_look[k].sent = 0; seen |= in[k] && (rx[k] < -16 || rx[k] > W + 16); continue; }
         #define RW(o) (r[o] << 8 | r[(o) + 1])
         rx[k] = RW(0x0E) - BO->map_x; ry[k] = RW(0x12) - s_side_y;
         in[k] = RW(4) == 1 && RW(0x0E) > 0 && RW(0x0E) < BO->map_w;
@@ -974,6 +983,11 @@ static void side_people(const VVFrame *f, const uint32_t *pal)
     }
     draw_groups(f, pal, 1);
     kept_people(f, pal);
+}
+static int map_there(const VVFrame *f)
+{
+    LunarWideFrame w;
+    return s_mach && lunar_wide_find(&f->vdp, s_mach->devices.word, s_mach->devices.prg, f->width, f->height, &w) >= LUNAR_WIDE_COVERED;
 }
 /* Second half, after the middle's fine patterns and floors: the same for the strips. */
 static void finish_sides(const VVFrame *f)
@@ -1312,6 +1326,12 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
              * which the next frame shows anyway: accept them (new graphics 1/60 s early in a band)
              * instead of holding all motion for a frame. */
             if (!ok && s_vram_mid) { ok = 1; ++s_l_vram_accept; }
+            /* Dec 27, widescreen: a frame shown without layers has black sides, a blink of the whole width. A map
+             * or battle that is proven to be on the screen keeps them when only a few px differ (an icon redrawn
+             * while the picture was drawn: 4 px), or for up to two frames in a row (a menu closing: a band). The
+             * layers show the finished picture, which the next frame shows anyway. */
+            int few = !ok && s_wide && (d0 <= SIDE_FEW || s_side_run < 2) && (s_bat_state || (s_side_seen && map_there(f)));
+            if (few) { ok = 1; ++s_side_few; ++s_side_run; if (d0 > s_side_few_max) s_side_few_max = d0; } else s_side_run = 0;
             if (!ok && s_csv) {                             /* check mode: pictures of the first failures */
                 static unsigned zdumps;
                 const char *dir = getenv("LUNAR_VIDEO_DUMP");
@@ -1344,7 +1364,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
                 /* Dec 26: new graphics written while the frame was drawn make BOTH versions differ from the
                  * real picture (d0, accepted above). The sprite groups then only have to be as good as the
                  * plain layers; before, all sprites stood still for that frame and jumped (39 of 39, still1.txt). */
-                s_glide_ok = dg == 0 || (s_vram_mid && dg <= d0);
+                s_glide_ok = dg == 0 || ((s_vram_mid || few) && dg <= d0);
                 ++s_g_frames; s_g_fail += !s_glide_ok;
                 if (!s_glide_ok && s_g_fail <= 20)
                     fprintf(stderr, "[LUNAR-VIDEO] game frame %llu: sprites not smoothed (%llu px differ)\n", frame, dg);
@@ -1557,6 +1577,7 @@ void lunar_video_close(void)
                 s_l_ok, s_l_frames, s_l_vram_accept);
     if (s_kept_people) fprintf(stderr, "[LUNAR-VIDEO] widescreen people: last look drawn %llu times where the game sent nothing\n", s_kept_people);
     if (s_wide) fprintf(stderr, "[LUNAR-VIDEO] widescreen: sides from the map in %llu frames, last sides kept in %llu, SIDES GONE %llu, map in memory but not in the picture %llu; %.2f ms a frame (max %.2f)\n", s_side_frames, s_side_held, s_side_gone, s_side_none, s_side_frames ? s_side_ms / (double)s_side_frames : 0.0, s_side_ms_max);
+    if (s_side_few) fprintf(stderr, "[LUNAR-VIDEO] widescreen: %llu frames redrawn in the middle of the picture kept their sides (at most %llu px)\n", s_side_few, s_side_few_max);
     if (s_bat_frames) fprintf(stderr, "[LUNAR-VIDEO] widescreen battles: %llu frames, %llu on the word of an earlier frame, SIDES GONE %llu; %llu without layers, %.2f ms each (max %.2f)\n", s_bat_frames, s_bat_held, s_bat_gone, s_bat_plain, s_bat_plain ? s_bat_ms / (double)s_bat_plain : 0.0, s_bat_ms_max);
     if (s_seam_px) fprintf(stderr, "[LUNAR-VIDEO] widescreen seam: %llu of %llu px differ (B0 %llu A0 %llu B2 %llu A2 %llu, first at frame %llu)\n", s_seam_bad, s_seam_px, s_seam_l[0], s_seam_l[1], s_seam_l[2], s_seam_l[3], s_seam_first);
     if (!s_csv) {
@@ -1726,7 +1747,7 @@ void lunar_video_set_options(int layers, int dither, int glide)
 /* A save-state load (lunar_state.c): no in-betweens, glide or previous-frame memory across it. */
 void lunar_video_cut(void)
 {
-    s_prev_ok = 0; s_pspr_ok = 0; memset(s_st, 0, sizeof s_st); hist_clear(); lunar_wide_forget(); s_look_map = 0;
+    s_prev_ok = 0; s_pspr_ok = 0; memset(s_st, 0, sizeof s_st); hist_clear(); lunar_wide_forget(); s_look_map = 0; s_side_seen = 0;
     for (int b = 0; b < 2; ++b) { s_out[b].lay_ok = 0; s_out[b].glide_ok = 0; s_out[b].soft_ok = 0; s_out[b].plain_ok = 0; memset(s_out[b].g, 0, sizeof s_out[b].g); }
     if (s_f) { s_f->complete = 0; s_f->rows = 0; }
 }
