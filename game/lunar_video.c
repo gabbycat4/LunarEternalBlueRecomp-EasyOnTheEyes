@@ -87,7 +87,10 @@ static uint32_t s_preal[VV_H][VV_W];          /* previous frame's real picture *
 static int      s_prev_ok, s_prev_H, s_prev_V, s_prev_w, s_prev_h;
 #define VG 8                                   /* sprite groups */
 #define VSPR 80
-typedef struct { uint32_t px[VV_H * VV_W]; int x0, y0, x1, y1; } VVSLayer;
+/* Sprite layers reach SPX px beyond the picture on both sides (widescreen); x0..x1 are picture px. */
+#define SPX (2 * LUNAR_WIDE_SIDE)
+#define SPW (VV_W + 2 * SPX)
+typedef struct { uint32_t px[VV_H * SPW]; int x0, y0, x1, y1; } VVSLayer;
 /* TWO BANKS (Dec 5): everything the presenter reads. The game's worker thread builds
  * frame N+1 into the build bank (lunar_video_frame right after the game frame) while
  * the main thread shows frame N from the other; lunar_video_publish() swaps them after
@@ -458,15 +461,56 @@ static void sprite_delta(const VVSpr *c, int D, int Dy, int *dx, int *dy, int *m
 static FILE *s_slog;
 static int s_slog_tried;
 static VVSpr s_lspr[VSPR]; static int s_lsdx[VSPR], s_lsdy[VSPR], s_lsn;
-static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, int Dy)
+static VVSpr s_cspr[VSPR]; static int s_cn, s_csg[VSPR], s_clpos[VG][2];   /* this frame's list, for the sides */
+static void clear_groups(void)
+{
+    for (int g = 0; g < VG; ++g) for (int k = 0; k < 2; ++k) {
+        VVSLayer *L = &s_sg[g][k];
+        for (int y = L->y0; y < L->y1; ++y) memset(&L->px[y * SPW + SPX + L->x0], 0, (size_t)(L->x1 - L->x0) * 4u);
+        L->x0 = VV_W + SPX; L->y0 = VV_H; L->x1 = -SPX; L->y1 = 0;
+    }
+}
+/* The sprites' pixels into their groups' layers, back sprites first. sides = 0: the picture, only
+ * what the real frame shows. sides = 1 (widescreen): only what lies left and right of it. */
+static void draw_groups(const VVFrame *f, const uint32_t *pal, int sides)
 {
     const GVDP *v = &f->vdp;
     int W = f->width, H = f->height;
-    for (int g = 0; g < VG; ++g) for (int k = 0; k < 2; ++k) {
-        VVSLayer *L = &s_sg[g][k];
-        for (int y = L->y0; y < L->y1; ++y) memset(&L->px[y * VV_W + L->x0], 0, (size_t)(L->x1 - L->x0) * 4u);
-        L->x0 = VV_W; L->y0 = VV_H; L->x1 = L->y1 = 0;
+    for (int i = s_cn - 1; i >= 0; --i) {
+        const VVSpr *sp = &s_cspr[i];
+        if (sp->x == -128) continue;
+        if (sides && sp->x >= 0 && sp->x + sp->w <= W) continue;
+        int g = s_csg[i], hp = (sp->attr >> 15) & 1, pb16 = ((sp->attr >> 13) & 3) * 16, ch = sp->h / 8;
+        VVSLayer *L = &s_sg[g][hp];
+        int mypos = s_clpos[g][hp];
+        for (int py = 0; py < sp->h; ++py) {
+            int y = sp->y + py;
+            if (y < 0 || y >= H) continue;
+            int ty = (sp->attr & 0x1000) ? sp->h - 1 - py : py;
+            for (int px = 0; px < sp->w; ++px) {
+                int x = sp->x + px;
+                if (x >= 0 && x < W ? sides || !s_rows.so[y][x] : !sides || x < -SPX || x >= W + SPX) continue;   /* not shown in the real frame */
+                int tx = (sp->attr & 0x800) ? sp->w - 1 - px : px;
+                uint32_t tile = ((uint32_t)(sp->attr & 0x7FF) + (uint32_t)((tx >> 3) * ch + (ty >> 3))) & 0x7FFu;
+                uint8_t byte = v->vram[(tile * 32u + (uint32_t)(ty & 7) * 4u + (uint32_t)((tx & 7) >> 1)) & 0xFFFFu];
+                int c = (tx & 1) ? byte & 15 : byte >> 4;
+                if (!c) continue;
+                int at = y * SPW + SPX + x;
+                L->px[at] = argb(pal, (unsigned)(pb16 + c));
+                for (int g2 = 0; g2 < s_gn; ++g2) for (int h2 = 0; h2 < 2; ++h2)
+                    if (s_clpos[g2][h2] > mypos) s_sg[g2][h2].px[at] = 0;     /* front sprite wins */
+                if (x < L->x0) L->x0 = x;
+                if (x + 1 > L->x1) L->x1 = x + 1;
+                if (y < L->y0) L->y0 = y;
+                if (y + 1 > L->y1) L->y1 = y + 1;
+            }
+        }
     }
+}
+static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, int Dy)
+{
+    const GVDP *v = &f->vdp;
+    clear_groups();
     VVSpr spr[VSPR];
     int n = sat_list(v, spr), sg[VSPR];
     s_gn = 0;
@@ -503,35 +547,9 @@ static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, in
         }
     int lpos[VG][2];
     for (int k = 0; k < s_gn; ++k) { lpos[s_gorder[k]][0] = k; lpos[s_gorder[k]][1] = VG + k; }
-    for (int i = n - 1; i >= 0; --i) {                        /* back sprites first */
-        const VVSpr *sp = &spr[i];
-        if (sp->x == -128) continue;
-        int g = sg[i], hp = (sp->attr >> 15) & 1, pb16 = ((sp->attr >> 13) & 3) * 16, ch = sp->h / 8;
-        VVSLayer *L = &s_sg[g][hp];
-        int mypos = lpos[g][hp];
-        for (int py = 0; py < sp->h; ++py) {
-            int y = sp->y + py;
-            if (y < 0 || y >= H) continue;
-            int ty = (sp->attr & 0x1000) ? sp->h - 1 - py : py;
-            for (int px = 0; px < sp->w; ++px) {
-                int x = sp->x + px;
-                if (x < 0 || x >= W || !s_rows.so[y][x]) continue;     /* not shown in the real frame */
-                int tx = (sp->attr & 0x800) ? sp->w - 1 - px : px;
-                uint32_t tile = ((uint32_t)(sp->attr & 0x7FF) + (uint32_t)((tx >> 3) * ch + (ty >> 3))) & 0x7FFu;
-                uint8_t byte = v->vram[(tile * 32u + (uint32_t)(ty & 7) * 4u + (uint32_t)((tx & 7) >> 1)) & 0xFFFFu];
-                int c = (tx & 1) ? byte & 15 : byte >> 4;
-                if (!c) continue;
-                int at = y * VV_W + x;
-                L->px[at] = argb(pal, (unsigned)(pb16 + c));
-                for (int g2 = 0; g2 < s_gn; ++g2) for (int h2 = 0; h2 < 2; ++h2)
-                    if (lpos[g2][h2] > mypos) s_sg[g2][h2].px[at] = 0;     /* front sprite wins */
-                if (x < L->x0) L->x0 = x;
-                if (x + 1 > L->x1) L->x1 = x + 1;
-                if (y < L->y0) L->y0 = y;
-                if (y + 1 > L->y1) L->y1 = y + 1;
-            }
-        }
-    }
+    memcpy(s_cspr, spr, sizeof(VVSpr) * (size_t)n); memcpy(s_csg, sg, sizeof(int) * (size_t)n);
+    memcpy(s_clpos, lpos, sizeof lpos); s_cn = n;
+    draw_groups(f, pal, 0);
     /* remember this frame's sprites for the next one */
     memcpy(s_pspr, spr, sizeof(VVSpr) * (size_t)n); s_pspr_n = n; s_pspr_ok = 1;
 }
@@ -545,11 +563,11 @@ static unsigned long long check_groups(const VVFrame *f)
         uint32_t c = s_B0[l];
         if (s_A0[l]) c = s_A0[l];
         if (s_W0[i]) c = s_W0[i];
-        for (int k = 0; k < s_gn; ++k) { uint32_t p = s_sg[s_gorder[k]][0].px[i]; if (p) c = p; }
+        for (int k = 0; k < s_gn; ++k) { uint32_t p = s_sg[s_gorder[k]][0].px[y * SPW + SPX + x]; if (p) c = p; }
         if (s_B2[l]) c = s_B2[l];
         if (s_A2[l]) c = s_A2[l];
         if (s_W2[i]) c = s_W2[i];
-        for (int k = 0; k < s_gn; ++k) { uint32_t p = s_sg[s_gorder[k]][1].px[i]; if (p) c = p; }
+        for (int k = 0; k < s_gn; ++k) { uint32_t p = s_sg[s_gorder[k]][1].px[y * SPW + SPX + x]; if (p) c = p; }
         d += ((c ^ f->real[y][x]) & 0xFFFFFFu) != 0;
     }
     return d;
@@ -571,8 +589,8 @@ static int s_dither = -1;
  * the average a CRT gave. Planes A/B high + sprites. LUNAR_SHADOW_BLEND=0 = old behaviour. */
 static int s_holes = -1;
 static unsigned long long s_dither_px, s_dither_frames, s_hole_px;
-static uint8_t s_dm[LH][LW];
-static uint8_t s_op[LH][LW];                  /* opacity before blending (see-through checker test) */
+static uint8_t s_dm[LH][SPW];
+static uint8_t s_op[LH][SPW];                 /* opacity before blending (see-through checker test) */
 
 static void alt_runs(const uint32_t *r, int W, uint8_t *m, int skip_clear)
 {
@@ -640,7 +658,7 @@ static void blend_layers(int W, int H)
     if (s_glide_ok)
         for (int g = 0; g < s_gn; ++g) for (int k = 0; k < 2; ++k) {
             VVSLayer *L = &s_sg[g][k];
-            if (L->x1 > L->x0) blend_layer(&L->px[L->y0 * VV_W + L->x0], L->x1 - L->x0, L->y1 - L->y0, VV_W, 1);
+            if (L->x1 > L->x0) blend_layer(&L->px[L->y0 * SPW + SPX + L->x0], L->x1 - L->x0, L->y1 - L->y0, SPW, 1);
         }
     ++s_dither_frames;
 }
@@ -685,7 +703,7 @@ static void soften_layer(uint32_t *px, int W, int H, int stride, int alpha_layer
  * inside it with the picture's edge still the map's (lunar_wide.c). Measured over 48,000 frames
  * in 8 places: true for every map picture that is not black; the memory changes to the next map
  * only on black. If it ever is not, the last sides are kept for that frame and counted. */
-static int s_wide, s_side_seen;
+static int s_wide, s_side_seen, s_side_y;
 static const SegaCDMachine *s_mach;
 static unsigned long long s_side_frames, s_side_held, s_side_gone, s_seam_px, s_seam_bad, s_seam_first;
 static unsigned long long s_side_none;
@@ -735,7 +753,7 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
     static uint8_t px[2][LH * SW];
     double t0 = now_ms();
     int h = H + 2 * VM;
-    BO->map_x = w.x; BO->map_w = w.map_w;
+    BO->map_x = w.x; BO->map_w = w.map_w; s_side_y = w.y;
     for (int s = 0; s < 2; ++s) {
         /* how much of this side the view can show (the shown camera trails by up to VM), + 2 px */
         double a = view_shift(w.x - VM, w.map_w, f->width, LUNAR_WIDE_SIDE), b = view_shift(w.x + VM, w.map_w, f->width, LUNAR_WIDE_SIDE);
@@ -777,6 +795,116 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
     s_nonempty[1] |= BO->side_full[0][1] | BO->side_full[1][1]; s_nonempty[4] |= BO->side_full[0][3] | BO->side_full[1][3];
     s_side_ms += s_side_t = now_ms() - t0;
     BO->side_ok = 2; s_side_seen = 1; s_side_exact = w.state == LUNAR_WIDE_EXACT; ++s_side_frames;
+}
+/* PEOPLE AT THE SIDES (Dec 26). Measured in the sprite table: the game keeps sending people until
+ * they are about 80 px left and 128 px right of the picture, with their graphics loaded; only the
+ * screen cuts them off. So they are drawn from the same table, into the same groups as everybody
+ * else: one glide, no seam at the old edge. Nothing is added unless the sides show the map. */
+static int s_people = 1;                             /* LUNAR_WIDE_PEOPLE=0: sides without people */
+/* A person's place in the map is in its record (Word RAM $2E350 + $F8 * k: +4 = 1 in use, +$E x,
+ * +$12 y of the feet, +$90 who). Measured: sent while -80 < x < 350..390, seen from the picture.
+ * That is enough for 71 px, but at the right end of a map the view stops and shows up to 142 px
+ * on the left, and the steady camera trails by a few px. So the last look of everybody at the
+ * sides is kept and drawn at the record's own place while the game sends nothing for it. */
+#define PEOPLE 28
+#define LOOKS 6
+typedef struct { int dx, dy, w, h, prio; uint8_t px[32 * 32]; } VVLook;   /* px: colour 0..63, 255 = empty */
+static struct { int n, who, sent; VVLook part[LOOKS]; } s_look[PEOPLE];
+static uint64_t s_look_map; static unsigned long long s_kept_people;
+static int sprite_index(const GVDP *v, const VVSpr *sp, int px, int py)   /* colour 0..63 or 255 */
+{
+    int tx = (sp->attr & 0x800) ? sp->w - 1 - px : px, ty = (sp->attr & 0x1000) ? sp->h - 1 - py : py;
+    uint32_t tile = ((uint32_t)(sp->attr & 0x7FF) + (uint32_t)((tx >> 3) * (sp->h / 8) + (ty >> 3))) & 0x7FFu;
+    uint8_t byte = v->vram[(tile * 32u + (uint32_t)(ty & 7) * 4u + (uint32_t)((tx & 7) >> 1)) & 0xFFFFu];
+    int c = (tx & 1) ? byte & 15 : byte >> 4;
+    return c ? ((sp->attr >> 13) & 3) * 16 + c : 255;
+}
+static void kept_people(const VVFrame *f, const uint32_t *pal)
+{
+    if (BO->side_ok != 2) return;                     /* the map's place is known for this frame */
+    const GVDP *v = &f->vdp;
+    const uint8_t *word = s_mach->devices.word;
+    int W = f->width, H = f->height, rx[PEOPLE], ry[PEOPLE], in[PEOPLE], seen = 0;
+    uint64_t map = (uint64_t)BO->map_w * 1000003u;
+    for (int i = 0; i < 256; ++i) map = (map ^ word[0x18000 + i] ^ (uint64_t)word[0x1F100 + i] << 8) * 1099511628211ull;
+    if (map != s_look_map) { memset(s_look, 0, sizeof s_look); s_look_map = map; }
+    for (int k = 0; k < PEOPLE; ++k) {
+        const uint8_t *r = word + 0x2E350 + k * 0xF8;
+        #define RW(o) (r[o] << 8 | r[(o) + 1])
+        rx[k] = RW(0x0E) - BO->map_x; ry[k] = RW(0x12) - s_side_y;
+        in[k] = RW(4) == 1 && RW(0x0E) > 0 && RW(0x0E) < BO->map_w;
+        if (!in[k] || RW(0x90) != s_look[k].who) { s_look[k].n = 0; s_look[k].who = RW(0x90); }
+        #undef RW
+        s_look[k].sent = 0;
+        seen |= in[k] && (rx[k] < -16 || rx[k] > W + 16);
+    }
+    if (!seen) return;
+    for (int i = 0; i < s_cn; ++i) {                  /* who does each sprite outside the picture belong to? */
+        const VVSpr *sp = &s_cspr[i];
+        if (sp->x == -128 || (sp->x + sp->w > -8 && sp->x < W + 8)) continue;
+        int best = 1 << 30, who = -1;
+        for (int k = 0; k < PEOPLE; ++k) {
+            int d = abs(sp->x + sp->w / 2 - rx[k]), e = ry[k] - (sp->y + sp->h);
+            if (in[k] && d <= 28 && e >= -8 && e <= 40 && d + abs(e) < best) { best = d + abs(e); who = k; }
+        }
+        if (who < 0) continue;
+        if (!s_look[who].sent) { s_look[who].sent = 1; s_look[who].n = 0; }
+        if (s_look[who].n >= LOOKS) continue;
+        VVLook *l = &s_look[who].part[s_look[who].n++];
+        l->dx = sp->x - rx[who]; l->dy = sp->y - ry[who]; l->w = sp->w; l->h = sp->h; l->prio = sp->attr >> 15 & 1;
+        for (int y = 0; y < sp->h; ++y) for (int x = 0; x < sp->w; ++x) l->px[y * 32 + x] = (uint8_t)sprite_index(v, sp, x, y);
+    }
+    int g = -1;
+    for (int k = 0; k < PEOPLE; ++k) {
+        if (!in[k] || s_look[k].sent || !s_look[k].n || (rx[k] >= -62 && rx[k] <= W + 44)) continue;
+        if (rx[k] < -SPX - 32 || rx[k] > W + SPX + 32) continue;
+        if (g < 0) {                                  /* they move with the map */
+            for (g = 0; g < s_gn; ++g) if (s_glide_ok == 2 || (s_gdx[g] == s_lay_D && s_gdy[g] == s_lay_Dy && !s_ganch[g])) break;
+            if (g == s_gn) {
+                if (s_gn < VG) { s_gdx[g] = s_lay_D; s_gdy[g] = s_lay_Dy; s_ganch[g] = 0; s_grank[g] = INT_MAX; s_gorder[s_gn++] = g; }
+                else {                                /* all in use: the nearest one, as for everybody else */
+                    int bd = 1 << 30; g = 0;
+                    for (int i = 0; i < s_gn; ++i) {
+                        int d = abs(s_gdx[i] - s_lay_D) + abs(s_gdy[i] - s_lay_Dy) + s_ganch[i];
+                        if (d < bd) { bd = d; g = i; }
+                    }
+                }
+            }
+        }
+        for (int i = s_look[k].n - 1; i >= 0; --i) {
+            const VVLook *l = &s_look[k].part[i];
+            VVSLayer *L = &s_sg[g][l->prio];
+            for (int y = 0; y < l->h; ++y) for (int x = 0; x < l->w; ++x) {
+                int X = rx[k] + l->dx + x, Y = ry[k] + l->dy + y, c = l->px[y * 32 + x];
+                if (c == 255 || Y < 0 || Y >= H || X < -SPX || X >= W + SPX || (X >= 0 && X < W)) continue;
+                L->px[Y * SPW + SPX + X] = argb(pal, (unsigned)c);
+                if (X < L->x0) L->x0 = X;
+                if (X + 1 > L->x1) L->x1 = X + 1;
+                if (Y < L->y0) L->y0 = Y;
+                if (Y + 1 > L->y1) L->y1 = Y + 1;
+            }
+        }
+        ++s_kept_people;
+    }
+}
+static void side_people(const VVFrame *f, const uint32_t *pal)
+{
+    if (!BO->side_ok || !s_people) return;
+    if (!s_glide_ok) {                               /* a frame with still sprites: one still group holds them all */
+        clear_groups();
+        s_gn = 1; s_gdx[0] = s_gdy[0] = s_ganch[0] = s_grank[0] = s_gorder[0] = 0;
+        s_cn = sat_list(&f->vdp, s_cspr);
+        memset(s_csg, 0, sizeof s_csg); s_clpos[0][0] = 0; s_clpos[0][1] = VG;
+        for (int k = 0; k < 2; ++k) {
+            VVSLayer *L = &s_sg[0][k];
+            if (!s_nonempty[k ? 5 : 2]) continue;
+            for (int y = 0; y < f->height; ++y) memcpy(&L->px[y * SPW + SPX], &(k ? s_S2 : s_S0)[y * VV_W], (size_t)f->width * 4u);
+            L->x0 = 0; L->y0 = 0; L->x1 = f->width; L->y1 = f->height;
+        }
+        s_glide_ok = 2;
+    }
+    draw_groups(f, pal, 1);
+    kept_people(f, pal);
 }
 /* Second half, after the middle's fine patterns and floors: the same for the strips. */
 static void finish_sides(const VVFrame *f)
@@ -1117,6 +1245,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
             } else s_pspr_ok = 0;
             if (ok) hist_push(W, H); else hist_clear();
             if (ok) build_sides(f, pal);
+            if (ok) side_people(f, pal);
             if (ok) blend_layers(W, H);                     /* after the checks: exact layers first */
             if (ok) soften_layers(W, H);                    /* after the fine-pattern blending */
             if (ok) finish_sides(f);
@@ -1135,7 +1264,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
             if (e && *e && (s_slog = fopen(e, "w"))) fprintf(stderr, "[LUNAR-VIDEO] sprite log -> %s\n", e);
         }
         if (s_slog && ok) {
-            fprintf(s_slog, "F %llu %d %d %.3f %.3f %.3f %.3f %d %d\n", frame, D, Dy, BO->g[0], BO->g[1], BO->g[2], BO->g[3], s_glide_ok, cut);
+            fprintf(s_slog, "F %llu %d %d %.3f %.3f %.3f %.3f %d %d\n", frame, D, Dy, BO->g[0], BO->g[1], BO->g[2], BO->g[3], s_glide_ok == 1, cut);
             for (int i = 0; i < s_lsn; ++i) {
                 const VVSpr *sp = &s_lspr[i];
                 if (sp->x <= -32 || sp->x >= W || sp->y <= -32 || sp->y >= H) continue;
@@ -1148,7 +1277,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
         snprintf(cols, n, ",1,%d,%d,%d,%d,%llu,%llu,%llu,%.3f,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%d,%d", ok, cut, D, Dy, d0, cmp, bad, ms,
                  bad ? s_bb[0] : !ok ? s_zbb[0] : -1, bad ? s_bb[1] : !ok ? s_zbb[1] : -1,
                  bad ? s_bb[2] : !ok ? s_zbb[2] : -1, bad ? s_bb[3] : !ok ? s_zbb[3] : -1,
-                 D - BO->g[1], Dy - BO->g[3], s_st[0].lag, s_st[1].lag, s_glide_ok, gm);
+                 D - BO->g[1], Dy - BO->g[3], s_st[0].lag, s_st[1].lag, s_glide_ok == 1, gm);
         return;
     }
     s_prev_ok = 0; s_pspr_ok = 0; s_glide_ok = 0; steady_reset(); hist_clear();
@@ -1216,6 +1345,7 @@ int lunar_video_install(SegaCDMachine *m, int layers)
     const char *path = getenv("LUNAR_VIDEO_CHECK");
     int check = path && *path;
     s_layers_on = layers || check;
+    { const char *e = getenv("LUNAR_WIDE_PEOPLE"); if (e && *e == '0') s_people = 0; }
     if (check && lunar_wide_check_on()) s_wide = 1;
     if (!s_layers_on) return 1;
     s_f = (VVFrame *)calloc(1, sizeof *s_f);
@@ -1311,6 +1441,7 @@ void lunar_video_close(void)
     if (s_l_frames)
         fprintf(stderr, "[LUNAR-VIDEO] layered frames %llu of %llu field frames; accepted with VRAM written mid-frame %llu\n",
                 s_l_ok, s_l_frames, s_l_vram_accept);
+    if (s_kept_people) fprintf(stderr, "[LUNAR-VIDEO] widescreen people: last look drawn %llu times where the game sent nothing\n", s_kept_people);
     if (s_wide) fprintf(stderr, "[LUNAR-VIDEO] widescreen: sides from the map in %llu frames, last sides kept in %llu, SIDES GONE %llu, map in memory but not in the picture %llu; %.2f ms a frame (max %.2f)\n", s_side_frames, s_side_held, s_side_gone, s_side_none, s_side_frames ? s_side_ms / (double)s_side_frames : 0.0, s_side_ms_max);
     if (s_seam_px) fprintf(stderr, "[LUNAR-VIDEO] widescreen seam: %llu of %llu px differ (B0 %llu A0 %llu B2 %llu A2 %llu, first at frame %llu)\n", s_seam_bad, s_seam_px, s_seam_l[0], s_seam_l[1], s_seam_l[2], s_seam_l[3], s_seam_first);
     if (!s_csv) {
@@ -1367,13 +1498,14 @@ static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, do
             put_layer(&out[k++], 4u + (unsigned)pass, pass ? s_S2 : s_S0, s_lay_w, s_lay_h, VV_W, gx, gy, NULL);
         return k;
     }
+    const int wide[4] = {-LUNAR_WIDE_SIDE, 0, s_lay_w + 2 * LUNAR_WIDE_SIDE, s_lay_h};   /* the whole frame */
     for (int i = 0; i < s_gn; ++i) {
         int g = s_gorder[i];
         const VVSLayer *L = &s_sg[g][pass];
         if (L->x1 <= L->x0) continue;
-        put_layer(&out[k++], 4u + 2u * (unsigned)g + (unsigned)pass, &L->px[L->y0 * VV_W + L->x0],
-                  L->x1 - L->x0, L->y1 - L->y0, VV_W, L->x0 + s_gdx[g] * q + (s_ganch[g] ? px : gx),
-                  L->y0 + s_gdy[g] * q + (s_ganch[g] ? py : gy), NULL);   /* party: its own share (party follow) */
+        put_layer(&out[k++], 4u + 2u * (unsigned)g + (unsigned)pass, &L->px[L->y0 * SPW + SPX + L->x0],
+                  L->x1 - L->x0, L->y1 - L->y0, SPW, L->x0 + s_gdx[g] * q + (s_ganch[g] ? px : gx),
+                  L->y0 + s_gdy[g] * q + (s_ganch[g] ? py : gy), BO->side_ok ? wide : NULL);   /* party: its own share (party follow) */
     }
     return k;
 }
@@ -1437,6 +1569,7 @@ int lunar_video_layers(double phase, LunarLayer *out, int max, int width, int he
     if (sh != 0.0) for (int i = mid; i < k; ++i) {       /* the picture itself, with everything in it */
         if (i >= mid_end && i < mid2) continue;
         out[i].x += (float)sh;
+        if (out[i].slot >= 4 && out[i].slot < 20 && s_glide_ok) continue;   /* people: the whole frame */
         if (out[i].clip_w > 0) out[i].clip_x += cx;
         else { out[i].clip_x = cx; out[i].clip_y = 0; out[i].clip_w = s_lay_w; out[i].clip_h = s_lay_h; }
     }
@@ -1478,7 +1611,7 @@ void lunar_video_set_options(int layers, int dither, int glide)
 /* A save-state load (lunar_state.c): no in-betweens, glide or previous-frame memory across it. */
 void lunar_video_cut(void)
 {
-    s_prev_ok = 0; s_pspr_ok = 0; memset(s_st, 0, sizeof s_st); hist_clear(); lunar_wide_forget();
+    s_prev_ok = 0; s_pspr_ok = 0; memset(s_st, 0, sizeof s_st); hist_clear(); lunar_wide_forget(); s_look_map = 0;
     for (int b = 0; b < 2; ++b) { s_out[b].lay_ok = 0; s_out[b].glide_ok = 0; s_out[b].soft_ok = 0; memset(s_out[b].g, 0, sizeof s_out[b].g); }
     if (s_f) { s_f->complete = 0; s_f->rows = 0; }
 }

@@ -257,5 +257,11 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   New files: game/lunar_wide.c, game/lunar_wide.h. Backups work/before-step4/. NEXT: step 5 (people at the sides).
 
 ## Dec 26 2026 - Step 4 committed (4729446). E = B built in code (view stops at the map's end), NOT built by the user,
-  NOT COMMITTED. Late pictures: 285 in wide1.txt, cause open; read the new [LUNAR-MOMENT] lines (they name the part).
+  NOT COMMITTED. Late pictures: 285 in wide1.txt = she was taking a screenshot.
   Backups work/before-step4B/. NEXT: step 5 (people at the sides): measure first.
+
+## Dec 26 2026 - Step 4 E = B committed (c8d4f6f). STEP 5 built in code: people at the sides (widescreen still OFF by default)
+  Only game/lunar_video.c: side_people(), kept_people(), draw_groups(); the sprite layers are SPW wide (142 px more each side).
+  The game sends people up to 80 px outside by itself; further out the last look is drawn. Details: notes.txt.
+  NOT COMMITTED: gabbycat4 builds and looks. Backups work/before-step5/. Pictures work/measure/step5/.
+  NEXT: step 6 (battles): collect 5-6 backgrounds, pictures of mirrored / repeated / black sides, she chooses D.

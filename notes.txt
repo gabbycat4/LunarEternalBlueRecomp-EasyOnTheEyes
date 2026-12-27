@@ -739,3 +739,25 @@ TESTED: town walked to its left end in the window: full picture all the time, no
   To know: near a map's end the game's menus and the F1 menu sit off the middle too (they move with the picture).
 LOG: [LUNAR-MOMENT] now one line a second for late pictures, with the cause: before drawing / in the display / the
   game's frame. LUNAR_STILL_LOG has the shift too.
+
+Step 4, E = B: built, committed c8d4f6f. The burst of 285 late pictures in wide1.txt: gabbycat4 was taking a screenshot then.
+  wide2.txt: SIDES GONE 0, 21 missed refreshes, near loads, battle starts and menus.
+
+## Dec 26 2026: STEP 5 (people at the sides), widescreen still starts OFF
+MEASURED (town 1,300 and carnival 700 game frames: sprite table, Word RAM, Sub RAM):
+  - The game sends people long before they are in the picture: from 80 px left to about 95-135 px right of it, 80 px
+    above and below, with their graphics loaded. Only the 256 px screen cut them off. So nothing in the game is changed.
+  - A person's record: Word RAM $2E350 + $F8 * k: +4 = 1 in use, +$E x, +$12 y (feet, map pixels), +$90 who.
+    The sprite is usually at x - 8, y - 24.
+  - No parked sprites seen beside the picture in these places (the "claws" of the other games).
+BUILT (lunar_video.c): side_people() draws the parts beside the picture from the same table into the same sprite
+  layers, now 142 px wider on each side: same glide as the middle, no seam. A frame with still sprites keeps them too.
+  kept_people(): the game stops at 80 px, but at the right end of a map the frame shows up to 142 px on the left, the
+  steady camera trails a few px, and sometimes the game drops far ones earlier. There the person's last look is
+  drawn at the record's own place (the legs stand still there). Forgotten at a map change and at a state load.
+  LUNAR_WIDE_PEOPLE=0 = sides without people. Exit line "widescreen people: last look drawn ...".
+TESTED (VM): 8 places with the robot. Every side person followed from frame to frame: 0 appear or vanish inside the
+  wide picture, except the carnival's fire-breather, whose animation really changes its pieces. Off: 360 of 360 pictures
+  identical to c8d4f6f. The middle's check columns identical. Real window: town.
+KNOWN: somebody the game has not sent once since the map or state was loaded, far left at the RIGHT end of a map, appears
+  about 62 px inside the wide picture when you come nearer. NOT tested: story scenes, shops, her PC, her eyes.
