@@ -492,6 +492,7 @@ int main(int argc,char **argv)
                     LunarSlotResult r=lunar_slots_load(&machine,slot);
                     lunar_slots_message(r,slot,0,note,sizeof note);
                     if(r==LUNAR_SLOT_OK)have_shown=0;     /* no picture from before the load */
+                    lunar_mods_statue_look();
                     segacd_presentation_state_message(presentation,note,r==LUNAR_SLOT_OK);
                 }
                 fprintf(stderr,"[LUNAR-SLOTS] %s\n",note);
@@ -513,6 +514,7 @@ int main(int argc,char **argv)
             segacd_machine_pad(&machine,0,pad_now);
             lunar_mods_dash_frame(machine.devices.prg,(unsigned)sizeof machine.devices.prg,machine.devices.word,(unsigned)sizeof machine.devices.word,(pad_now&GPAD_B)!=0,battle_run>0);
             lunar_mods_busy_frame(machine.devices.prg,(unsigned)sizeof machine.devices.prg,pad_now,battle_run>0);
+            lunar_mods_statue_frame(machine.devices.prg,(unsigned)sizeof machine.devices.prg,machine.devices.word,(unsigned)sizeof machine.devices.word,battle_run>0);
             segacd_machine_pad(&machine,1,segacd_debug_pad(debug,1));
             M68kStepResult result;
             if(!headless)segacd_presentation_tv_handover(presentation,game_worker?tv_job_ms:0.0);

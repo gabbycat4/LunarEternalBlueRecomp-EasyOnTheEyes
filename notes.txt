@@ -871,3 +871,21 @@ FACTS: leader x / y / facing (0 up 1 right 2 down 3 left) = Sub RAM $2E426 / $2E
 BUG FIXES 2 and 3: built and played by gabbycat4 ("everything worked great"), committed 096dc1b. bugs-1228-0218: no stop, SIDES GONE 0.
 
 ## Dec 28 2026: v0.2.1 prepared (bug fixes 1 to 3). Version in CMakeLists.txt and launcher.py, release/v0.2.1.md, README: played up to the ice cave.
+
+## Dec 28 2026: CALM HEALING STATUES (gabbycat4's wish; RestoreHitPointsAtStatueWhiteFlash.mp4, state 4)
+MEASURED: healing takes the map's colours 0-15 to pure white (7 steps, 1 a frame) and back, twice, about 32 frames. People keep their colours.
+  It is an event script in the map file, not program code: all 80 files M??.GRP hold it once, and the block round it (over 7,000 bytes)
+  is the same in all of them. So one fix covers every statue that uses it. In state 4 it is at PRG $3F7F8; the place differs from map to map.
+  The words 0777 x 16 in it = "fade to white". Its waits are fixed (8 frames) and do not depend on the colours.
+  Colour fades in general: PRG $1DAB0, target colours Word RAM $2A080, shown colours $2A000, active flags $29F20.
+  Party: PRG $2ED06 + $3C * k: HP, max HP, MP, max MP (k = 0, 2, 3, 4, 5 seen).
+BUILT: lunar_mods.c lunar_mods_statue_frame(): the white words get the map's own colours, so there is nothing to fade.
+  F1 > Easy on the Eyes > Calm healing statues (calm_statues=, default On). LUNAR_CALM_STATUES=0/1 for one run.
+  Found again 4 times a second (0.06 ms on the VM), not in battles.
+TESTED (VM, state 4, walk to the statue, A): On: 0 colour changes in the whole healing. Off: colours and memory the same as v0.2.1.
+  HP 5 / MP 2 put in by hand: back to full in the same frame with On and Off. State saved with On, loaded with Off: flash is back; the other way: none.
+  States 1, 2, 3, 5 to 9, 500 frames of random walking each: colours and camera the same as before. F1 row switches and is saved (window).
+  NOT TESTED: her PC, her eyes, statues in other maps (same event, seen in the files only).
+  Not changed: white flashes of magic and story scenes (other scripts).
+  Test program: work/statue-test.patch (LT_CRAM, LT_RAM, LT_HURT on top of bugs1-test.patch). Way to the statue: LT_PAD=10:10:2,20:38:4,58:40:2,110:8:40
+bugs-1228-0437: played with v0.2.1, 202,543 frames: no stop, SIDES GONE 0, 0 audio underflows.

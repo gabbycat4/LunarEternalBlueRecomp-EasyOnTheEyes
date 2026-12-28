@@ -302,3 +302,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 ## Dec 28 2026 (02:30): BUG FIXES 1, 2, 3 all built, played, approved, committed (33cd5a0, 096dc1b). v0.2.1 prepared; the user got the
   commands (build, commit, push, AppImage, gh release). SHORT VERSION FOR A NEW CHAT, with the play command:
   ~/Projects/LunarEternalBlue_HANDOFF_Dec28_2026.txt
+
+## Dec 28 2026 (midday): CALM HEALING STATUES built in code, NOT built by the user, NOT COMMITTED
+  F1 > Easy on the Eyes > Calm healing statues, default On: no white flash at the healing statues. Details: end of notes.txt.
+  Files: game/lunar_mods.c/.h, game/standalone.c, game/presentation.c, game/presentation_ui.h, README.md. Backups work/before-statue/.
+  Judge: state 4, walk to the statue, A; then the row Off and once more. Then commit. NEXT: she levels up and plays on.

@@ -84,8 +84,10 @@ void lunar_mods_frame(uint8_t *word, unsigned word_bytes, int in_battle)
     }
 }
 static unsigned long long s_busy_frames;
+static unsigned long long s_statue_found;
 void lunar_mods_report(void)
 {
+    if (s_statue_found) fprintf(stderr, "[LUNAR-MODS] healing statues: event found in %llu maps\n", s_statue_found);
     if (s_busy_frames) fprintf(stderr, "[LUNAR-MODS] busy areas: Sub CPU faster in %llu walking frames\n", s_busy_frames);
     if (s_dash_starts)
         fprintf(stderr, "[LUNAR-MODS] world map dash: used %llu times, %llu frames\n", s_dash_starts, s_dash_frames);
@@ -192,4 +194,57 @@ unsigned lunar_mods_tap(unsigned pad, int in_battle)
         else held[i] = 0;
     }
     return pad;
+}
+
+/* CALM HEALING STATUES (Dec 28, RestoreHitPointsAtStatueWhiteFlash.mp4 and state 4). Healing at a statue
+ * takes the map's 16 colours to pure white and back, twice, 8 steps each way. It is one event script that
+ * all 80 map files (M??.GRP) carry, byte for byte the same:
+ *     4401 0000                             keep the colours
+ *     5000 0055  5000 0005                  sound
+ *     EC04 0010 5 words, EC04 6 words, CC04 5 words     colours 0-15 fade to these: 16 x 0777 = white
+ *     4F00 2048  4100 0008                  wait 8
+ *     4401 8000  5000 0056 ...              fade back to the kept colours, sound, wait 8
+ * The waits are fixed and do not look at the colours. So the white words get the map's own colours: the
+ * event runs as always (sound, healing, length) and there is nothing to fade. The colours the map fades
+ * to are Word RAM $2A080 (the shown ones $2A000); script words are half of the video chip's.
+ * Other white flashes (magic, story) are other scripts and stay. Off puts the white words back, also in
+ * a save state made with On. The event is data, no program code, so the recompiled code is not touched. */
+#define ST_LEN   60u          /* bytes from 4401 0000 to 5000 0056 */
+#define ST_COLS  0x2A080u
+#define ST_MAX   4
+static const uint8_t st_word[16] = {16, 18, 20, 22, 24, 28, 30, 32, 34, 36, 38, 42, 44, 46, 48, 50};   /* where the colours are */
+static int s_statue_on = 1, s_statue_env = -1, s_statue_wait, s_statue_n;
+static unsigned s_statue_at[ST_MAX];
+void lunar_mods_set_statue(int on) { s_statue_on = on != 0; }
+void lunar_mods_statue_look(void) { s_statue_wait = 0; }
+static int statue_here(const uint8_t *p)      /* the whole event, whatever its colours are */
+{
+    static const uint8_t head[16] = {0x44,0x01,0x00,0x00,0x50,0x00,0x00,0x55,0x50,0x00,0x00,0x05,0xEC,0x04,0x00,0x10};
+    static const uint8_t tail[8] = {0x4F,0x00,0x20,0x48,0x41,0x00,0x00,0x08};
+    return !memcmp(p, head, sizeof head) && p[26] == 0xEC && p[27] == 0x04 && p[40] == 0xCC && p[41] == 0x04 &&
+           !memcmp(p + 52, tail, sizeof tail);
+}
+void lunar_mods_statue_frame(uint8_t *prg, unsigned prg_bytes, const uint8_t *word, unsigned word_bytes, int in_battle)
+{
+    if (!prg || !word || prg_bytes < 0x80000u || word_bytes < ST_COLS + 32u || in_battle) return;
+    if (s_statue_env < 0) { const char *e = getenv("LUNAR_CALM_STATUES"); s_statue_env = !e || !*e ? 2 : *e != '0'; }
+    int on = s_statue_env == 2 ? s_statue_on : s_statue_env;
+    if (s_statue_wait-- <= 0) {               /* 4 times a second: a new map puts it somewhere else */
+        unsigned old = s_statue_n ? s_statue_at[0] : 0;
+        s_statue_wait = 15; s_statue_n = 0;
+        for (const uint8_t *p = prg, *end = prg + prg_bytes - ST_LEN; p < end && s_statue_n < ST_MAX; ++p) {
+            p = (const uint8_t *)memchr(p, 0x44, (size_t)(end - p));
+            if (!p) break;
+            if (!((p - prg) & 1) && statue_here(p)) s_statue_at[s_statue_n++] = (unsigned)(p - prg);
+        }
+        if (s_statue_n && s_statue_at[0] != old) ++s_statue_found;
+    }
+    for (int n = 0; n < s_statue_n; ++n) {
+        uint8_t *p = prg + s_statue_at[n];
+        if (!statue_here(p)) continue;        /* another map is loading */
+        for (int i = 0; i < 16; ++i) {
+            unsigned c = on ? ((unsigned)word[ST_COLS + 2 * i] << 8 | word[ST_COLS + 2 * i + 1]) >> 1 & 0x777u : 0x777u;
+            p[st_word[i]] = (uint8_t)(c >> 8); p[st_word[i] + 1] = (uint8_t)c;
+        }
+    }
 }

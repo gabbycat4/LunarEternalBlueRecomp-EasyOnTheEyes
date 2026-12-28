@@ -410,6 +410,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->world_dash = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "busy_boost") == 0)
         settings->busy_boost = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "calm_statues") == 0)
+        settings->calm_statues = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "screen") == 0)
         settings->screen = clamp_value((int)value, 0, 2);
     else if (strcmp(line, "hr_v") == 0)
@@ -467,7 +469,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\nwidescreen=%d\nbusy_boost=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\nwidescreen=%d\nbusy_boost=%d\ncalm_statues=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -498,7 +500,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.sharp_scale,
                               presentation->settings.still_soften,
                               presentation->settings.widescreen,
-                              presentation->settings.busy_boost);
+                              presentation->settings.busy_boost,
+                              presentation->settings.calm_statues);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -752,6 +755,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.still_soften", "Easy on the Eyes", "Still softening",
      "Calms the flash at start and stop. A screen looks a little soft while the map moves and razor sharp the moment it stops. This makes the whole picture a touch softer while it stands still and fades that away as you start to walk, so the sharpness stays even. High refresh rate only, not in TV mode.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_still_names, 4, NULL},
+    {"lunar.calm_statues", "Easy on the Eyes", "Calm healing statues",
+     "No white flash when a statue heals you. The original flashes the whole screen white twice. With On the picture stays as it is; the sound and the healing are the same. Off = the original flash.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.soften", "Easy on the Eyes", "Soften busy floors",
      "Tiny high-contrast dots on floors (cobblestones, caves, sand) are softened a little so they don't flash when you start walking, the way a CRT blended them. Light 35%, Medium 50%, Strong 60%. Floors and backgrounds only; characters stay sharp.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_soften_names, 4, NULL},
@@ -788,6 +794,7 @@ static int *lunar_setting(SegaCDPresentationSettings *s, const RecompRuntimeUiIt
     if (!strcmp(item->key, "lunar.screen")) return &s->screen;
     if (!strcmp(item->key, "lunar.world_dash")) return &s->world_dash;
     if (!strcmp(item->key, "lunar.busy_boost")) return &s->busy_boost;
+    if (!strcmp(item->key, "lunar.calm_statues")) return &s->calm_statues;
     if (!strcmp(item->key, "lunar.sharp_scale")) return &s->sharp_scale;
     return NULL;
 }
@@ -800,6 +807,7 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_mods_set_encounters(p->settings.encounters);
     lunar_mods_set_dash(p->settings.world_dash);
     lunar_mods_set_busy(p->settings.busy_boost);
+    lunar_mods_set_statue(p->settings.calm_statues);
     lunar_video_set_soften(p->settings.soften);
     lunar_video_set_steady(p->settings.steady_camera);
     lunar_video_set_gentle(p->settings.gentle_start);
@@ -943,6 +951,7 @@ static void lunar_usual_settings(SegaCDPresentationSettings *s) {
     s->soften = 1;          /* Light */
     s->widescreen = 1;      /* Dec 27: 16:9 by default (was Off until people and battles were done and seen) */
     s->still_soften = 2;    /* Dec 26: Medium 40, the user's choice after comparing */
+    s->calm_statues = 1;    /* Dec 28: no white flash when a statue heals */
     s->busy_boost = 1;      /* Dec 27: the carnival skipped 1 frame in 5 */
     s->world_dash = 1;      /* Dec 6: user asked for it */
     s->sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */

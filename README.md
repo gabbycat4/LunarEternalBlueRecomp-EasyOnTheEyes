@@ -36,6 +36,7 @@ Everything in these tables is a row in the menu: press **F1** or **Esc**, or **B
 | **Gentle start** | **On** / Off | The map picks up speed over a sixth of a second instead of jumping to full speed. |
 | **Still softening** | Off / Light / **Medium** / Strong | For monitors. No sudden snap to razor sharpness when the picture stops. |
 | **Soften busy floors** | Off / **Light** / Medium / Strong | Cobblestones, caves and sand lose a little of their harsh dots, the way a tube TV blended them. People and text stay sharp. |
+| **Calm healing statues** | **On** / Off | No white flash over the whole screen when a statue heals you. Sound and healing stay the same. |
 | **Smooth fine patterns** | **On** / Off | Checkerboard shadows are shown as the colour they were meant to be, so they don't flash while scrolling. |
 | **Smooth character motion** | **On** / Off | People glide along with the map instead of hopping. |
 
