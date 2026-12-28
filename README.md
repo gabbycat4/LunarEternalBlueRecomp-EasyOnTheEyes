@@ -17,7 +17,7 @@ It started with one question: *why does this game hurt my eyes?* The answer is a
 | **3.4 → 2.3 s** | going into a battle, with fast disc loading |
 | **0** | changes to the story, the enemies or the music. Battle speed, Random battles and the world map dash change how it plays, and only if you use them |
 
-> **Still being played!** So far I've played up to **just before Pentagulia**, and I'm still going. Nobody has played what comes after it in this version. [What that means for you](#how-far-has-it-been-played)
+> **Still being played!** So far I've played up to **the ice cave on the way to Pentagulia**, and I'm still going. Nobody has played what comes after it in this version. [What that means for you](#how-far-has-it-been-played)
 
 **Jump to:** [Features](#features) · [Download and play](#download-and-play) · [Monitor or TV?](#monitor-or-tv) · [What computer you need](#what-computer-you-need) · [How the tricks work](#how-the-tricks-work) · [Troubleshooting](#troubleshooting) · [Building it yourself](#building-it-yourself)
 
@@ -92,7 +92,7 @@ Settings, in-game saves, save states and a log are kept in the folder `userdata`
 
 ### How far has it been played?
 
-**From a new game up to just before Pentagulia**, on a 240 Hz monitor, with parts of it on a plasma TV, and many battles at every speed. **Everything after that is untested.** I'm still playing, and this page will move along with me.
+**From a new game up to the ice cave on the way to Pentagulia**, on a 240 Hz monitor, with parts of it on a plasma TV, and many battles at every speed. **Everything after that is untested.** I'm still playing, and this page will move along with me.
 
 That matters more here than in an emulator. The game's code was translated ahead of time, and the port never guesses: if it reaches a piece of code that wasn't translated, it **stops with a message**. So save often. If it happens to you, please open an Issue with the last lines of `userdata/logs/Lunar.log`, and keep your save. That is how the missing piece gets added.
 
@@ -233,6 +233,8 @@ Then towns stuttered: with a faster drive, the game loaded too much at once whil
 ### Battle speed, random battles and dash
 
 **Smooth busy areas.** Places with many people, like the carnival, were too much for the original console: the whole game skipped moments while you walked. While you walk, the game now gets twice the computing speed. Battles, story scenes and movies keep their original timing. You can switch it off in F1 > Gameplay.
+
+**Quick talk taps.** The game used to miss a quick press of the talk or menu button while you were walking, so it could seem like somebody didn't answer. Now most of those presses count.
 
 **Battle speed.** At 2x, 3x or 4x, more game frames are played for every one you see, with the sound sped up to match. It starts and ends with the battle.
 

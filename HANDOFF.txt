@@ -298,3 +298,7 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 ## Dec 28 2026 (02:15): BUG FIXES 3 built in code, NOT built by the user; BUG FIXES 2 and 3 NOT COMMITTED
   Quick talk taps while walking count (lunar_mods_tap), no second Ronfar at the side (kept_people). End of notes.txt.
   Backups work/before-bugs3/. Judge: state 5: Ronfar not lying at the right any more; talk to Lemina / Jean with a quick tap while walking.
+
+## Dec 28 2026 (02:30): BUG FIXES 1, 2, 3 all built, played, approved, committed (33cd5a0, 096dc1b). v0.2.1 prepared; the user got the
+  commands (build, commit, push, AppImage, gh release). SHORT VERSION FOR A NEW CHAT, with the play command:
+  ~/Projects/LunarEternalBlue_HANDOFF_Dec28_2026.txt

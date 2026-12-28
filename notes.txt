@@ -867,3 +867,7 @@ B) TWO RONFARS. Healed, he joins the party, but his record (Word RAM $2E350 + $F
 TESTED (VM): from state 4 through the scene to Ronfar's healing: ghost in 203 of 1,800 pictures before, 0 now; before the healing he is
   still shown at the side. States 1, 2, 3, 4, 6, 8 walking: 450 of 450 pictures each the same. NOT TESTED: her PC, her pad, her eyes.
 FACTS: leader x / y / facing (0 up 1 right 2 down 3 left) = Sub RAM $2E426 / $2E428 / $2E424. Objects are loaded by distance.
+
+BUG FIXES 2 and 3: built and played by gabbycat4 ("everything worked great"), committed 096dc1b. bugs-1228-0218: no stop, SIDES GONE 0.
+
+## Dec 28 2026: v0.2.1 prepared (bug fixes 1 to 3). Version in CMakeLists.txt and launcher.py, release/v0.2.1.md, README: played up to the ice cave.
