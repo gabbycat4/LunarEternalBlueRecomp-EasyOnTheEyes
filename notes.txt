@@ -814,3 +814,32 @@ TESTED (VM window, a town, from a state): 16:9, Off, Pixel-perfect, Smooth scali
   An old settings file without the row: 16:9 too. launcher --version 0.2.0.
 NOT TESTED: the AppImage on another system; frame times on the TV with this version.
 README rewritten (like Final Fantasy II's), figures by docs/readme_figures.py -> docs/images/. Release text release/v0.2.0.md.
+
+
+## Dec 27 2026 (evening): BUG FIXES 1 (bugs-1227-2159, her 240 fps OBS videos, states 6 and 7)
+A) CARNIVAL STUTTER (state 6). The game itself skips frames: map steps 2,2,0,2,2,2,0; 14 of 71 walking frames stood still.
+  Cause: the Sub CPU (game logic) is too slow for a long party + many people; the real console has the same limit.
+  Measured (headless, same buttons): Main CPU 150 % = no change; Sub CPU 150 % and 200 % = 2 of 58; 300 % = 1 of 57.
+  FIX: Sub CPU 200 % while a direction was held in the last 30 frames, not in battles (lunar_mods.c lunar_mods_busy_frame;
+  engine patch segacdrecomp-subboost.patch). Its wait loop PRG $1D69A-$1D6B4 is polled less: 19,782 instead of 20,451
+  Sub instructions a frame, so no more work for the PC. F1 > Gameplay > Smooth busy areas (busy_boost=, default on);
+  LUNAR_BUSY=percent for one run (100 = off).
+  ALSO in that log: 15 of 9,120 pictures one refresh late, "in the display", often a whole number of seconds apart.
+  OBS was recording; suspected, NOT proven. Compare with a run without OBS.
+B) STRIP UNDER THE PICTURE in Lucia's costume scene. The game's own picture has none (0 of 701 frames), our layers had it in
+  393 of 663. The game hides the map above and below the box with black sprites (32 x 16, tile $710, high priority, rows
+  0-31 and 192-223); the steady camera moved them with the pan by up to 2 px. FIX (lunar_video.c find_curtains): they
+  stay on the screen. Afterwards 0 of 663, and the box's edges stay on rows 32 and 191 (before: they crept 1-3 px).
+TESTED (VM, headless): ordinary walking pictures the same as before (299 of 299, boost off); states 1, 2, 3, 6, 8 with random
+  walking, 1,500 frames each at 200 %: no stop, no audio underflow; the whole way from state 6 through the Lucia scene.
+NOT TESTED: her PC, her eyes, the window, the new F1 row, battles with the boost's edges, places after the carnival.
+Buttons in her save: A/C are swapped (A talks, C = menu). Way from state 6 to the Lucia scene for --headless: work/bugs1-pad.txt.
+Test program (loads a state headless, logs the camera, draws the layers): work/bugs1-test.patch.
+SEEN, open: SIDES GONE 1 in her log (one frame), place not known.
+
+BUG FIXES 1: built and played by gabbycat4 (Dec 27/28, bugs-1227-2357, 31 minutes, up to just before Pentagulia): "looked and played great".
+  Log: no stop, 0 audio underflows, 139 missed refreshes in 457,000 pictures (before: 1,074 in 3 minutes, partly menus and loading).
+  Inside walks the map stood still in 3.6 % of the frames (before, mostly the carnival: 24.4 %; not the same places).
+  One hitch, 00:03:24 to 00:03:29, up to 50 ms, all of it "in the display", the game itself on time: she had OBS open.
+  SIDES GONE 5 in 96,145 map frames: five single frames, she noticed nothing; place not known, still open.
+  Saves: work/bram/before-pentagulia-*.brm and before-pentagulia-state1.bin.

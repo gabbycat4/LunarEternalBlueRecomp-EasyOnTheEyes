@@ -103,7 +103,8 @@ typedef struct {
     uint32_t W0[VV_H * VV_W], W2[VV_H * VV_W]; /* window plane pixels, still */
     uint32_t S0[VV_H * VV_W], S2[VV_H * VV_W];
     VVSLayer sg[VG][2];
-    int      gn, gdx[VG], gdy[VG], grank[VG], gorder[VG], glide_ok, ganch[VG];
+    int      gn, gdx[VG], gdy[VG], grank[VG], gorder[VG], glide_ok, ganch[VG];   /* ganch: 1 party, 2 curtains */
+    int      curtains;                         /* this frame has curtains (see find_curtains) */
     int      lay_ok, lay_D, lay_Dy, lay_DA, lay_DAy, lay_w, lay_h, clip[4], aclip[4], nonempty[8];
     uint64_t serial;                           /* version of these layers */
     /* Widescreen: two strips of the map, left and right of the picture, SO px into it; the four
@@ -510,12 +511,41 @@ static void draw_groups(const VVFrame *f, const uint32_t *pal, int sides)
         }
     }
 }
+/* CURTAINS (Dec 27, Lucia's costume scene, bugs-1227-2159): the picture there pans inside a box, and
+ * the game hides the map above and below the box with two rows of solid black sprites (32 x 16, one
+ * tile, high priority). They belong to the SCREEN. The steady camera moved them with the pan by up
+ * to 2 px: a strip of the hidden map showed at the bottom, and the box's edges crept. Now they get
+ * no shift at all. Curtains = the same solid high-priority tile at least 4 times at the top edge
+ * AND at least 4 times at the bottom edge of the picture. Returns that sprite attribute, or -1. */
+static int find_curtains(const GVDP *v, const VVSpr *spr, int n, int H)
+{
+    for (int i = 0; i < n; ++i) {
+        const VVSpr *a = &spr[i];
+        if (!(a->attr & 0x8000) || a->y > 0 || a->y + a->h <= 0 || a->x <= -a->w) continue;
+        int top = 0, bottom = 0;
+        for (int k = 0; k < n; ++k) {
+            const VVSpr *b = &spr[k];
+            if (b->attr != a->attr || b->w != a->w || b->h != a->h || b->x <= -b->w) continue;
+            top += b->y <= 0 && b->y + b->h > 0;
+            bottom += b->y < H && b->y + b->h >= H;
+        }
+        if (top < 4 || bottom < 4) continue;
+        uint32_t t = (uint32_t)(a->attr & 0x7FF) * 32u, bytes = (uint32_t)(a->w / 8 * (a->h / 8)) * 32u;
+        uint8_t c = v->vram[t & 0xFFFFu];
+        int solid = (c & 15) && (c >> 4) == (c & 15);
+        for (uint32_t k = 1; solid && k < bytes; ++k) solid = v->vram[(t + k) & 0xFFFFu] == c;
+        if (solid) return a->attr;
+    }
+    return -1;
+}
 static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, int Dy)
 {
     const GVDP *v = &f->vdp;
     clear_groups();
     VVSpr spr[VSPR];
     int n = sat_list(v, spr), sg[VSPR];
+    int curtain = find_curtains(v, spr, n, f->height);
+    BO->curtains = curtain >= 0;
     s_gn = 0;
     for (int i = 0; i < n; ++i) {
         int dx = 0, dy = 0, m = 0, pi = -1;
@@ -527,6 +557,8 @@ static void build_sprite_groups(const VVFrame *f, const uint32_t *pal, int D, in
          * carried over from the matched sprite of the previous frame (so at a stop the map eases
          * in under the party, and standing NPCs keep moving with the map). */
         spr[i].anch = (D || Dy) ? (m && dx == 0 && dy == 0) : (m && pi >= 0 ? s_pspr[pi].anch : 0);
+        if (spr[i].anch == 2) spr[i].anch = 1;               /* carried over from a curtain that is gone */
+        if (curtain >= 0 && spr[i].attr == curtain) { spr[i].anch = 2; dx = dy = 0; }
         int an = spr[i].anch;
         if (spr[i].x != -128 && !m) ++s_g_unmatched;
         if (dx != D || dy != Dy) ++s_g_moving_spr;
@@ -1264,7 +1296,7 @@ static void layers_frame(const VVFrame *f, unsigned mask, char *cols, size_t n, 
     int W = f->width, H = f->height, ok = 0, D = 0, Dy = 0, cut = 0;
     unsigned long long d0 = 0, cmp = 0, bad = 0;
     double t0 = now_ms(), ms = 0;
-    s_lay_ok = 0; BO->side_ok = 0;
+    s_lay_ok = 0; BO->side_ok = 0; BO->curtains = 0;
     (void)mask;   /* Dec 5: no longer a gate - the pixel check below is the real test (battle1: 236 of
                    * 387 register-change frames were pixel-identical and were held for nothing) */
     if (field_eligible(v, W, H)) {
@@ -1631,7 +1663,8 @@ static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, do
 {
     if (!s_glide_ok) {                                   /* still layers */
         if (s_nonempty[pass ? 5 : 2])
-            put_layer(&out[k++], 4u + (unsigned)pass, pass ? s_S2 : s_S0, s_lay_w, s_lay_h, VV_W, gx, gy, NULL);
+            put_layer(&out[k++], 4u + (unsigned)pass, pass ? s_S2 : s_S0, s_lay_w, s_lay_h, VV_W,
+                      BO->curtains ? 0.0 : gx, BO->curtains ? 0.0 : gy, NULL);
         return k;
     }
     const int wide[4] = {-LUNAR_WIDE_SIDE, 0, s_lay_w + 2 * LUNAR_WIDE_SIDE, s_lay_h};   /* the whole frame */
@@ -1639,9 +1672,10 @@ static int put_sprites(LunarLayer *out, int k, int pass, double q, double gx, do
         int g = s_gorder[i];
         const VVSLayer *L = &s_sg[g][pass];
         if (L->x1 <= L->x0) continue;
+        double sx = s_ganch[g] == 2 ? 0.0 : s_ganch[g] ? px : gx, sy = s_ganch[g] == 2 ? 0.0 : s_ganch[g] ? py : gy;
         put_layer(&out[k++], 4u + 2u * (unsigned)g + (unsigned)pass, &L->px[L->y0 * SPW + SPX + L->x0],
-                  L->x1 - L->x0, L->y1 - L->y0, SPW, L->x0 + s_gdx[g] * q + (s_ganch[g] ? px : gx),
-                  L->y0 + s_gdy[g] * q + (s_ganch[g] ? py : gy), BO->side_ok ? wide : NULL);   /* party: its own share (party follow) */
+                  L->x1 - L->x0, L->y1 - L->y0, SPW, L->x0 + s_gdx[g] * q + sx,
+                  L->y0 + s_gdy[g] * q + sy, BO->side_ok ? wide : NULL);   /* party: its own share (party follow) */
     }
     return k;
 }

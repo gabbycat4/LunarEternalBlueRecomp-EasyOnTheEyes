@@ -1,0 +1,45 @@
+diff --git a/runner/cd/segacd_coordinator.c b/runner/cd/segacd_coordinator.c
+index 4fc14bd..d33c6eb 100644
+--- a/runner/cd/segacd_coordinator.c
++++ b/runner/cd/segacd_coordinator.c
+@@ -88,9 +88,22 @@ static uint64_t event_time(SegaCDCoordinator*c,uint64_t deadline,int qualified)
+ }
+ static uint64_t next_event_time(SegaCDCoordinator*c,uint64_t deadline)
+ {return event_time(c,deadline,0);}
++/* Host setting (Lunar, busy areas), not machine state and never saved. See the header. */
++unsigned segacd_sub_boost;
++uint32_t segacd_sub_wait_first,segacd_sub_wait_last;
++static uint64_t sub_boosted(const SegaCDCoordinator *c,uint64_t cycles)
++{
++    static unsigned rest;
++    uint32_t pc=c->cpu[SEGACD_SUB].state.regs.PC;
++    if(cycles>UINT32_MAX)return cycles;
++    if(pc>=segacd_sub_wait_first&&pc<=segacd_sub_wait_last)return cycles*4u;
++    uint64_t scaled=cycles*100u+rest;
++    rest=(unsigned)(scaled%segacd_sub_boost);
++    return scaled/segacd_sub_boost;
++}
+ static void account(SegaCDCoordinator *c,unsigned cpu,uint64_t cycles)
+ {
+-    if(cpu==SEGACD_SUB)c->time[cpu]+=cycles;
++    if(cpu==SEGACD_SUB)c->time[cpu]+=segacd_sub_boost>100u?sub_boosted(c,cycles):cycles;
+     else {
+         /* Each native operation/exception is small. Chunking also permits
+          * long explicit idle/stall charges without a multiply overflow. */
+diff --git a/runner/cd/segacd_coordinator.h b/runner/cd/segacd_coordinator.h
+index a58a2a9..358342b 100644
+--- a/runner/cd/segacd_coordinator.h
++++ b/runner/cd/segacd_coordinator.h
+@@ -91,6 +91,12 @@ struct SegaCDCoordinator {
+     void (*media_cancel)(void *);
+ };
+ 
++/* Sub CPU speed in percent (0 or 100 = the original). Above 100 its instructions take less emulated
++ * time; the devices keep theirs. While its PC lies in [wait_first,wait_last] (a loop that polls for
++ * the Main CPU) time passes four times as fast instead: fewer polls, less host work. Change only
++ * between frames. */
++extern unsigned segacd_sub_boost;
++extern uint32_t segacd_sub_wait_first,segacd_sub_wait_last;
+ int segacd_coordinator_init(SegaCDCoordinator *,SegaCD *,const M68kStepBus *host_main,void *host_user);
+ /* Descriptors/arrays must remain immutable and alive during execution. */
+ int segacd_coordinator_modules(SegaCDCoordinator *,SegaCDCpu,

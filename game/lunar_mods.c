@@ -12,6 +12,9 @@
  * is written while no counter is found or in battles. Normal = never writes. */
 #include "lunar_mods.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "segacd_coordinator.h"
 
 #define SLOT0  0x2C500u
 #define SLOTSZ 0xD0u
@@ -79,8 +82,10 @@ void lunar_mods_frame(uint8_t *word, unsigned word_bytes, int in_battle)
         s_last[i] = v;
     }
 }
+static unsigned long long s_busy_frames;
 void lunar_mods_report(void)
 {
+    if (s_busy_frames) fprintf(stderr, "[LUNAR-MODS] busy areas: Sub CPU faster in %llu walking frames\n", s_busy_frames);
     if (s_dash_starts)
         fprintf(stderr, "[LUNAR-MODS] world map dash: used %llu times, %llu frames\n", s_dash_starts, s_dash_frames);
     if (s_steps || s_locks)
@@ -137,4 +142,35 @@ void lunar_mods_dash_frame(uint8_t *prg, unsigned prg_bytes, uint8_t *word, unsi
         dash_set(prg, word, 2); s_dashing = 1; s_dash_state = prg[0x2E41F]; ++s_dash_starts;
         if (s_dash_starts <= 3) fprintf(stderr, "[LUNAR-MODS] world map dash: on (B held)\n");
     }
+}
+
+/* BUSY AREAS (Dec 27, bugs-1227-2159: the carnival). The game's logic runs on the Sub CPU. With a
+ * long party and many people it does not finish in time, and the whole game skips a frame: the map
+ * moved 2,2,0,2,2,2,0 instead of 2,2,2,2 (20 % of the walking frames; the real console does the same).
+ * Measured from her state 6: Sub CPU at 200 % -> 1 skipped frame in 57 (Main CPU at 150 %: no change).
+ * So the Sub CPU runs at 200 % while the player walks: a direction held in the last 30 frames, no
+ * battle. Everything else (story scenes, voices, movies, battles) keeps the original timing.
+ * PRG $1D69A-$1D6B4 = the loops that wait until the Main CPU hands over the Word RAM; checked, because
+ * the code there could be another program. LUNAR_BUSY=percent (100 = off) wins over the menu. */
+#define WAIT_FIRST 0x1D69Au
+#define WAIT_LAST  0x1D6B4u
+static int s_busy_on = 1, s_busy_env = -1, s_busy_left;
+static unsigned long long s_busy_frames;
+void lunar_mods_set_busy(int on) { s_busy_on = on != 0; }
+void lunar_mods_busy_frame(const uint8_t *prg, unsigned prg_bytes, unsigned pad, int in_battle)
+{
+    static const uint8_t code[] = {0x08,0x39,0x00,0x00,0x00,0xFF,0x80,0x0E,0x66,0xF6,0x2F,0x00,0x10,0x39,0x00,0xFF,0x80,0x03,
+                                   0x02,0x00,0x00,0x07,0x0C,0x00,0x00,0x02,0x66,0xF0};
+    if (s_busy_env < 0) {
+        const char *e = getenv("LUNAR_BUSY");
+        s_busy_env = e && *e ? atoi(e) : 0;
+        if (s_busy_env && (s_busy_env < 100 || s_busy_env > 400)) s_busy_env = 100;
+    }
+    unsigned percent = s_busy_env ? (unsigned)s_busy_env : s_busy_on ? 200u : 100u;
+    if (pad & 15u) s_busy_left = 30; else if (s_busy_left > 0) --s_busy_left;
+    int on = percent > 100u && s_busy_left > 0 && !in_battle && prg && prg_bytes >= WAIT_FIRST + sizeof code &&
+             !memcmp(prg + WAIT_FIRST, code, sizeof code);
+    segacd_sub_wait_first = WAIT_FIRST; segacd_sub_wait_last = WAIT_LAST;
+    segacd_sub_boost = on ? percent : 0u;
+    s_busy_frames += (unsigned)on;
 }

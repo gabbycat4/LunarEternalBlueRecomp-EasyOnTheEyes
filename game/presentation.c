@@ -408,6 +408,8 @@ static void load_one_setting(char *line, SegaCDPresentationSettings *settings) {
         settings->sharp_scale = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "world_dash") == 0)
         settings->world_dash = clamp_value((int)value, 0, 1);
+    else if (strcmp(line, "busy_boost") == 0)
+        settings->busy_boost = clamp_value((int)value, 0, 1);
     else if (strcmp(line, "screen") == 0)
         settings->screen = clamp_value((int)value, 0, 2);
     else if (strcmp(line, "hr_v") == 0)
@@ -465,7 +467,7 @@ static int save_settings(SegaCDPresentation *presentation) {
         "fullscreen=%d\nwindow_scale=%d\nlinear_filter=%d\n"
         "audio_enabled=%d\nvolume=%d\nview_mode=%d\ninternal_scale=%d\n"
         "high_refresh=%d\ndither_blend=%d\nsprite_glide=%d\ncalm_dash=%d\nencounters=%d\nbattle_speed=%d\n"
-        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\nwidescreen=%d\n";
+        "state_slot=%d\npixel_perfect=%d\nsoften=%d\nsteady_camera=%d\nframe_chart=%d\nhr_v=%d\ngentle_start=%d\nfast_disc=%d\nscreen=%d\nworld_dash=%d\nsharp_scale=%d\nstill_soften=%d\nwidescreen=%d\nbusy_boost=%d\n";
     char contents[512];
     int content_length;
     if (!presentation || !presentation->settings_path) return 0;
@@ -495,7 +497,8 @@ static int save_settings(SegaCDPresentation *presentation) {
                               presentation->settings.world_dash,
                               presentation->settings.sharp_scale,
                               presentation->settings.still_soften,
-                              presentation->settings.widescreen);
+                              presentation->settings.widescreen,
+                              presentation->settings.busy_boost);
     if (content_length < 0 || (size_t)content_length >= sizeof(contents)) {
         return 0;
     }
@@ -719,6 +722,9 @@ static const RecompRuntimeUiItem lunar_items[] = {
     {"lunar.encounters", "Gameplay", "Random battles",
      "How often random battles happen in dungeons: Normal, Half, Quarter or Eighth as often. Works by slowing the game's own step counter, so every battle is still a normal battle. Takes effect from your next steps.",
      RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, lunar_encounter_names, 4, NULL},
+    {"lunar.busy_boost", "Gameplay", "Smooth busy areas",
+     "Places with many people (the carnival) made the original console too slow: the whole game skipped moments while you walked. On gives the game twice the computing speed while you walk, so it keeps its normal pace. Battles, story scenes and movies are unchanged.",
+     RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
     {"lunar.world_dash", "Gameplay", "World map dash",
      "Hold B (Cross on a PlayStation pad, X on the keyboard) on the world map to walk at town speed, twice as fast. Only on the world map; towns and dungeons are unchanged.",
      RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, NULL, 0, NULL},
@@ -781,6 +787,7 @@ static int *lunar_setting(SegaCDPresentationSettings *s, const RecompRuntimeUiIt
     if (!strcmp(item->key, "lunar.fast_disc")) return &s->fast_disc;
     if (!strcmp(item->key, "lunar.screen")) return &s->screen;
     if (!strcmp(item->key, "lunar.world_dash")) return &s->world_dash;
+    if (!strcmp(item->key, "lunar.busy_boost")) return &s->busy_boost;
     if (!strcmp(item->key, "lunar.sharp_scale")) return &s->sharp_scale;
     return NULL;
 }
@@ -792,6 +799,7 @@ static void lunar_apply_switches(SegaCDPresentation *p) {
     lunar_mods_set_calm_dash(p->settings.calm_dash);
     lunar_mods_set_encounters(p->settings.encounters);
     lunar_mods_set_dash(p->settings.world_dash);
+    lunar_mods_set_busy(p->settings.busy_boost);
     lunar_video_set_soften(p->settings.soften);
     lunar_video_set_steady(p->settings.steady_camera);
     lunar_video_set_gentle(p->settings.gentle_start);
@@ -935,6 +943,7 @@ static void lunar_usual_settings(SegaCDPresentationSettings *s) {
     s->soften = 1;          /* Light */
     s->widescreen = 1;      /* Dec 27: 16:9 by default (was Off until people and battles were done and seen) */
     s->still_soften = 2;    /* Dec 26: Medium 40, the user's choice after comparing */
+    s->busy_boost = 1;      /* Dec 27: the carnival skipped 1 frame in 5 */
     s->world_dash = 1;      /* Dec 6: user asked for it */
     s->sharp_scale = 1;     /* Dec 6: bricks/roofs ripple at 4.82x sharp pixels while moving */
     s->screen = 0;                /* Monitor */

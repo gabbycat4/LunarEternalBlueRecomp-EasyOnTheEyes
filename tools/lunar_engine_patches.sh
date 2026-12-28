@@ -6,6 +6,7 @@
 #                                 it doesn't own is dropped (hardware), not stalled (notes.txt)
 #   segacdrecomp-probe.patch      needed only by tools/lunar_generate.py capture
 #   segacdrecomp-fastdisc.patch   F1 Fast disc loading: fast seek / 4x data reads (host settings, not saved)
+#   segacdrecomp-subboost.patch   F1 Smooth busy areas: Sub CPU speed (host setting, not saved)
 #   z80-recomp-core-live-index.patch  needed by generate (Z80 driver self-patch at $0397)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,7 +15,7 @@ apply() {   # apply REPO PATCH NAME
     if git -C "$1" apply --reverse --check "$2" 2>/dev/null; then echo "  $3: already applied"
     else git -C "$1" apply "$2" && echo "  $3: applied"; fi
 }
-for p in savestate wordram2m probe fastdisc; do
+for p in savestate wordram2m probe fastdisc subboost; do
     apply "$ENGINE" "$PWD/patches/segacdrecomp-$p.patch" "$p"
 done
 # z80-recomp-core-live-index.patch: Z80 generator reads LD IX/IY,(nn) operands live (Lunar's
