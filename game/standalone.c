@@ -509,6 +509,7 @@ int main(int argc,char **argv)
             }
             int block_input=headless||scripted_input_only||segacd_presentation_blocks_game_input(presentation);
             uint16_t pad_now=scripted_pad(machine.frames)|segacd_debug_pad(debug,0)|(block_input?0:keyboard_pad()|controller_pad(pad=lunar_pad_active()));
+            pad_now=(uint16_t)lunar_mods_tap(pad_now,battle_run>0);
             segacd_machine_pad(&machine,0,pad_now);
             lunar_mods_dash_frame(machine.devices.prg,(unsigned)sizeof machine.devices.prg,machine.devices.word,(unsigned)sizeof machine.devices.word,(pad_now&GPAD_B)!=0,battle_run>0);
             lunar_mods_busy_frame(machine.devices.prg,(unsigned)sizeof machine.devices.prg,pad_now,battle_run>0);

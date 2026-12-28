@@ -290,3 +290,11 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 
 ## Dec 28 2026: BUG FIXES 1 played and approved by gabbycat4 (31 min, up to just before Pentagulia). README: played up to there.
   Commit command given. NEXT: she keeps playing with the log command; states in different slots; open: SIDES GONE 5 (notes.txt).
+
+## Dec 28 2026 (night): BUG FIXES 1 committed (33cd5a0). BUG FIXES 2 built in code, NOT built by the user, NOT COMMITTED
+  Ice cave before the boss: widescreen from the first picture (the game looks past the end of its map). Details: end of notes.txt.
+  Backups work/before-bugs2/. Judge: load state 4, wait, walk left. Then commit game/lunar_wide.* game/lunar_video.c notes HANDOFF.
+
+## Dec 28 2026 (02:15): BUG FIXES 3 built in code, NOT built by the user; BUG FIXES 2 and 3 NOT COMMITTED
+  Quick talk taps while walking count (lunar_mods_tap), no second Ronfar at the side (kept_people). End of notes.txt.
+  Backups work/before-bugs3/. Judge: state 5: Ronfar not lying at the right any more; talk to Lemina / Jean with a quick tap while walking.

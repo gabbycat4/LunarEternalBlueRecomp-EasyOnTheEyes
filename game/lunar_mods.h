@@ -13,6 +13,8 @@ void lunar_mods_set_dash(int on);
 /* busy areas (Dec 27): before each frame; pad = the buttons of this frame */
 void lunar_mods_busy_frame(const uint8_t *prg, unsigned prg_bytes, unsigned pad, int in_battle);
 void lunar_mods_set_busy(int on);
+/* quick taps while walking (Dec 28): the buttons the game gets for this frame */
+unsigned lunar_mods_tap(unsigned pad, int in_battle);
 void lunar_mods_reset(void);                 /* after a save-state load */
 void lunar_mods_report(void);                /* one summary line at exit */
 #endif

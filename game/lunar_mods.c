@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "segacd_coordinator.h"
+#include "video/genesis_bus.h"
 
 #define SLOT0  0x2C500u
 #define SLOTSZ 0xD0u
@@ -173,4 +174,22 @@ void lunar_mods_busy_frame(const uint8_t *prg, unsigned prg_bytes, unsigned pad,
     segacd_sub_wait_first = WAIT_FIRST; segacd_sub_wait_last = WAIT_LAST;
     segacd_sub_boost = on ? percent : 0u;
     s_busy_frames += (unsigned)on;
+}
+
+/* QUICK TAPS WHILE WALKING (Dec 28, bugs-1228-0133: "I couldn't click on him"). The game looks at the talk
+ * and menu buttons only between two steps. Measured with a robot at Ronfar in the ice cave, the same at the
+ * original speed: standing, a tap of 1 frame always works; with a direction held, a tap of 2 frames never did
+ * (0 of 54) and one of 5 frames mostly. So a tap of A or C that is let go while a direction is held stays
+ * down until it has lasted TAP frames. Standing, in battles and for B (dash) nothing changes. */
+#define TAP 10
+unsigned lunar_mods_tap(unsigned pad, int in_battle)
+{
+    static unsigned char held[2];
+    static const unsigned bit[2] = {GPAD_A, GPAD_C};
+    for (int i = 0; i < 2; ++i) {
+        if (pad & bit[i]) { if (held[i] < TAP) ++held[i]; }
+        else if (held[i] && held[i] < TAP && (pad & 15u) && !in_battle) { ++held[i]; pad |= bit[i]; }
+        else held[i] = 0;
+    }
+    return pad;
 }

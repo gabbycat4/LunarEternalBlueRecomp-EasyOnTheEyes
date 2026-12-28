@@ -843,3 +843,27 @@ BUG FIXES 1: built and played by gabbycat4 (Dec 27/28, bugs-1227-2357, 31 minute
   One hitch, 00:03:24 to 00:03:29, up to 50 ms, all of it "in the display", the game itself on time: she had OBS open.
   SIDES GONE 5 in 96,145 map frames: five single frames, she noticed nothing; place not known, still open.
   Saves: work/bram/before-pentagulia-*.brm and before-pentagulia-state1.bin.
+
+## Dec 28 2026: BUG FIXES 2 (bugs-1228-0038, state 4): the ice cave before the boss starts with black sides, then snaps wide
+MEASURED: the room is 512 px wide, but the game's camera starts at x = 288, so its 256 px picture reaches 544: 32 px PAST the
+  end of the map. The game reads the blocks in one straight line, so the end of a row runs on into the next row; compared
+  that way all visible tiles of both planes are right (0 wrong). lunar_wide.c refused every place past an end, so there were
+  no sides (275 of 420 frames; "map in memory but not in the picture" 1,536 in her log, maybe other rooms too).
+  When she walked left to x = 256 the sides came, and the view jumped by 78 px.
+FIX: lunar_wide.c accepts a picture up to 128 px past the left / right end (still every tile must be right), s_at.lo / hi;
+  lunar_video.c view_shift never moves the picture by more than 71 px: the frame ends where the game's picture ends.
+TESTED (VM): state 4: sides in all 419 lit pictures, no jump of the view (before: 1 of 78 px). States 1, 2, 3, 6, 8 with
+  random walking: 450 of 450 pictures each the same as before, SIDES GONE 0. NOT TESTED: her PC, her eyes; a map whose camera
+  goes past the top or bottom (still refused = black sides). Saves: work/bram/ice-cave-*.
+
+## Dec 28 2026: BUG FIXES 3 (bugs-1228-0133, state 5): "can't click Ronfar" and two Ronfars, ice cave after the boss
+A) CAN'T CLICK. Not the widescreen and not the Sub CPU speed: a robot (work/bugs3-robot.inc) walked round Ronfar, Lemina and Jean
+  and pressed A from 23 to 45 places + directions, at 100 % and 200 %: the same results at both speeds.
+    standing, tap of 1, 2 or 3 frames: 138 of 138 work. A direction held, tap of 5 frames: 34 of 44. Direction held, 2 frames: 0 of 54.
+  So the game sees the talk button only between two steps. In her video Hiro is walking at every first try (seen, buttons not logged).
+  FIX: lunar_mods_tap(): a tap of A or C let go while a direction is held stays down until it has lasted 10 frames. Then 17 of 22.
+B) TWO RONFARS. Healed, he joins the party, but his record (Word RAM $2E350 + $F8 * 2) stays in use at the old place, and kept_people()
+  drew his last look there, beside the picture. FIX (lunar_video.c): a record inside the picture with no sprite near = gone, look forgotten.
+TESTED (VM): from state 4 through the scene to Ronfar's healing: ghost in 203 of 1,800 pictures before, 0 now; before the healing he is
+  still shown at the side. States 1, 2, 3, 4, 6, 8 walking: 450 of 450 pictures each the same. NOT TESTED: her PC, her pad, her eyes.
+FACTS: leader x / y / facing (0 up 1 right 2 down 3 left) = Sub RAM $2E426 / $2E428 / $2E424. Objects are loaded by distance.

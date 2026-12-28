@@ -766,7 +766,8 @@ static double view_shift(double x, int map_w, int width, int side)
     else if (left <= range - k) to = left;
     else if (left < range + k) { double d = range + k - left; to = range - d * d / (4.0 * k); }
     else to = range;
-    return left - to;
+    /* Past an end of the map (the ice cave, lunar_wide.c): the frame ends where the game's picture ends. */
+    return left - to > side ? side : left - to < -side ? -side : left - to;
 }
 static int s_view_side = LUNAR_WIDE_SIDE;         /* what the window has room for */
 void lunar_video_set_view_side(int side) { s_view_side = side < 0 ? 0 : side > LUNAR_WIDE_SIDE ? LUNAR_WIDE_SIDE : side; }
@@ -874,7 +875,7 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
         uint32_t back = argb(pal, v->reg[7] & 63u);
         int full[4] = {1, 0, 0, 0};
         for (int j = 0; j < h; ++j) for (int i = 0; i < n; ++i) {
-            int k = j * SW + i, X = x + i, in = X >= 0 && X < w.map_w && y + j >= 0 && y + j < w.map_h;
+            int k = j * SW + i, X = x + i, in = X >= w.lo && X < w.hi && y + j >= 0 && y + j < w.map_h;
             unsigned a = px[1][k], b = px[0][k];
             uint32_t cb = (b & 64u) ? argb(pal, b) : in ? back : 0xFF000000u, ca = (a & 64u) ? argb(pal, a) : 0;   /* beyond the map: black */
             B0[k] = cb; B2[k] = (b & 0xC0u) == 0xC0u ? cb : 0;
@@ -947,6 +948,19 @@ static void kept_people(const VVFrame *f, const uint32_t *pal)
         #undef RW
         s_look[k].sent = 0;
         seen |= in[k] && (rx[k] < -16 || rx[k] > W + 16);
+    }
+    /* GONE (Dec 28, Ronfar in the ice cave): healed, he joins the party, but his record stays in use at the old
+     * place, and his last look was drawn there: two Ronfars. So whoever stands inside the picture without any
+     * sprite near is not there: his look is forgotten. A person who is there gets a new one on the way out. */
+    for (int k = 0; k < PEOPLE && !s_keep.now; ++k) {
+        if (!in[k] || !s_look[k].n || rx[k] < 8 || rx[k] > W - 8 || ry[k] < 24 || ry[k] > H - 8) continue;
+        int near = 0;
+        for (int i = 0; i < s_cn && !near; ++i) {
+            const VVSpr *sp = &s_cspr[i];
+            int d = abs(sp->x + sp->w / 2 - rx[k]), e = ry[k] - (sp->y + sp->h);
+            near = sp->x != -128 && d <= 28 && e >= -8 && e <= 40;
+        }
+        if (!near) s_look[k].n = 0;
     }
     if (!seen) return;
     for (int i = 0; i < s_cn; ++i) {                  /* who does each sprite outside the picture belong to? */

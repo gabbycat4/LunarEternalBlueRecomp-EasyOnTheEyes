@@ -17,6 +17,7 @@ typedef enum {
 typedef struct {
     LunarWideState state;
     int map_w, map_h;                         /* map size in px */
+    int lo, hi;                               /* px from left to right that count as map: 0, map_w, or more past an end */
     int x, y;                                 /* map px at the picture's top left */
     int cam_x, cam_y;                         /* the game's camera in Sub RAM (may be a frame ahead) */
     int cells, bad_b, bad_a;                  /* visible tiles, and how many differ */
@@ -29,7 +30,7 @@ typedef struct {
 LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t *prg, int width, int height,
                                LunarWideFrame *out);
 /* Tile word of the map, ready for the video chip. plane 0 = B (ground), 1 = A. tx, ty in
- * 8 px tiles. Outside the map: 0 and *inside = 0. */
+ * 8 px tiles. Outside the map (see lo, hi): 0 and *inside = 0. */
 uint16_t lunar_wide_tile(const uint8_t *word, int plane, int tx, int ty, int *inside);
 /* Fingerprint of the picture's edge (first / last columns, last row, scroll; not the colours): as long
  * as it is the same, what lies beside the picture is still the same place. */
