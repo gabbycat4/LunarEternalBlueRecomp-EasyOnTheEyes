@@ -24,7 +24,7 @@ import tempfile
 # ------------------------------------------------------------------ GAME (edit per game)
 GAME = {
     "title": "Lunar: Eternal Blue",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "binary": "LunarRecomp",                    # native runner next to this file
     "settings": "lunar-settings.ini",
     "backup": "lunar.brm",

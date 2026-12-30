@@ -904,3 +904,8 @@ FIX: standalone.c, at a load: lunar_video_set_fast(0). A state from inside a bat
 TESTED (VM window, a pretended 240 Hz screen, her undo state = that very battle, then load state 4 = Taben's Peak): old: sides in 0 frames, picture narrow;
   new: sides in 1,082 frames, picture wide. Pictures: work/measure/wideglitch/test2.png. NOT TESTED: her PC.
 FOR TESTS IN A VIRTUAL SCREEN: LUNAR_DISPLAY_RATE=240 LUNAR_VSYNC_LOCK=0, or there are never layers or sides on a map (below 70 Hz), and a good build looks broken.
+
+NARROW PICTURE: built, played, committed dc8ce0f. bugs-1230-0319: state 1 loaded three times in the middle of a 4x battle, no black sides
+  (sides in 25,067 map frames and 48,339 battle frames, SIDES GONE 0), 0 audio underflows, 44 missed refreshes.
+
+## Dec 30 2026: v0.2.2 prepared (calm healing statues, narrow picture fix). Version in CMakeLists.txt and launcher.py, release/v0.2.2.md, README: played up to Taben's Peak.

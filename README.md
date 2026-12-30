@@ -12,12 +12,12 @@ It started with one question: *why does this game hurt my eyes?* The answer is a
 |---|---|
 | **240** | pictures a second, from a game that draws 60 |
 | **16:9** | towns, dungeons, the world map and battles: 398 game pixels across instead of 256, and nothing is stretched |
-| **0** | times the wide sides went missing in the last long play session: 21,552 frames of maps and 18,481 frames of battles |
+| **0** | times the wide sides went missing in the latest play session: 25,067 frames of maps and 48,339 frames of battles |
 | **15,624 : 0** | pictures shown on a plasma TV in two test runs, and how many of them had to be repeated |
 | **3.4 → 2.3 s** | going into a battle, with fast disc loading |
 | **0** | changes to the story, the enemies or the music. Battle speed, Random battles and the world map dash change how it plays, and only if you use them |
 
-> **Still being played!** So far I've played up to **the ice cave on the way to Pentagulia**, and I'm still going. Nobody has played what comes after it in this version. [What that means for you](#how-far-has-it-been-played)
+> **Still being played!** So far I've played up to **Taben's Peak**, and I'm still going. Nobody has played what comes after it in this version. [What that means for you](#how-far-has-it-been-played)
 
 **Jump to:** [Features](#features) · [Download and play](#download-and-play) · [Monitor or TV?](#monitor-or-tv) · [What computer you need](#what-computer-you-need) · [How the tricks work](#how-the-tricks-work) · [Troubleshooting](#troubleshooting) · [Building it yourself](#building-it-yourself)
 
@@ -61,7 +61,7 @@ Everything in these tables is a row in the menu: press **F1** or **Esc**, or **B
 
 **Save states** with nine slots, their date and time, one key to save (**F5**) and an **undo** for the last load. A **TV mode** for plasma TVs ([below](#monitor-or-tv)). Controllers just work, PlayStation 3 pads too: the one you press a button on is the one that plays.
 
-> **If you are sensitive to flashing lights:** the options above calm the picture while you walk. They do **not** remove flashes the game makes on purpose. Magic in battle and story scenes can still flash.
+> **If you are sensitive to flashing lights:** the options above calm the picture while you walk, and the healing statues. They do **not** remove the other flashes the game makes on purpose. Magic in battle and story scenes can still flash.
 
 ---
 
@@ -93,7 +93,7 @@ Settings, in-game saves, save states and a log are kept in the folder `userdata`
 
 ### How far has it been played?
 
-**From a new game up to the ice cave on the way to Pentagulia**, on a 240 Hz monitor, with parts of it on a plasma TV, and many battles at every speed. **Everything after that is untested.** I'm still playing, and this page will move along with me.
+**From a new game up to Taben's Peak**, on a 240 Hz monitor, with parts of it on a plasma TV, and many battles at every speed. **Everything after that is untested.** I'm still playing, and this page will move along with me.
 
 That matters more here than in an emulator. The game's code was translated ahead of time, and the port never guesses: if it reaches a piece of code that wasn't translated, it **stops with a message**. So save often. If it happens to you, please open an Issue with the last lines of `userdata/logs/Lunar.log`, and keep your save. That is how the missing piece gets added.
 
@@ -247,6 +247,8 @@ Then towns stuttered: with a faster drive, the game loaded too much at once whil
 
 A save state is a snapshot of the whole console. Usually it only fits the exact version of the program that made it. Here it carries a format number instead, so your states keep loading after an update.
 
+**Fixed in 0.2.2:** if you loaded a state in the middle of a sped-up battle (2x to 4x), the map came back with black sides, and without the 240 Hz smoothness. Sped-up battles are drawn in a simpler way, and after the load the picture didn't notice that the battle was gone. It only recovered when the next battle ended. Now a load tells it right away.
+
 And because everybody loads the wrong slot sooner or later: before every load, the game you were playing is put into the slot called **undo**.
 
 ### TV mode: the TV is the clock
@@ -268,7 +270,7 @@ In two test runs on the plasma, 15,624 pictures were shown, and not one was repe
 - **Taking a screenshot makes it hitch:** that's normal, and it passes.
 - **The flash at starts and stops is still there:** check that Still softening is *Medium*, then try *Strong*.
 - **It stutters on a TV:** a desktop compositor is probably waiting for the screen a second time. See [Monitor or TV?](#monitor-or-tv)
-- **Black bars at the sides:** Widescreen needs Screen on *Monitor* and High refresh rate *On*. The title, the movies and the story pictures always have them.
+- **Black bars at the sides:** Widescreen needs Screen on *Monitor* and High refresh rate *On*. The title, the movies and the story pictures always have them. If they appeared after loading a save state, you have 0.2.1 or older: get the newest version.
 - **The AppImage won't start:** start it from a terminal to see why. If FUSE is missing, run it with `--appimage-extract-and-run`. If it asks for `libcrypto.so.4`, you have version 0.1.0: get the newest one.
 - **No window for choosing files:** install Zenity or KDialog, or start the AppImage with `--bios PATH --disc PATH`.
 
