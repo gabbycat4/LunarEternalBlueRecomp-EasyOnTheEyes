@@ -909,3 +909,31 @@ NARROW PICTURE: built, played, committed dc8ce0f. bugs-1230-0319: state 1 loaded
   (sides in 25,067 map frames and 48,339 battle frames, SIDES GONE 0), 0 audio underflows, 44 missed refreshes.
 
 ## Dec 30 2026: v0.2.2 prepared (calm healing statues, narrow picture fix). Version in CMakeLists.txt and launcher.py, release/v0.2.2.md, README: played up to Taben's Peak.
+
+## Movie skip: is it possible? (Dec 30) YES, tested in a throwaway build; NO game file changed
+All 58 numbered scenes + the opening (CUT_INFO.TXT) are shown by one player, L2DEMO.BIN @Sub $30000.
+  The player has its own "stop" path: $30D12 reads the pads; $BFF38 (word) bit $1000 = "any button ($1000+)
+  ends the movie", $4000 / $2000 = other variants. The game clears it during movies, so buttons do nothing.
+  The boot opening (d0 $8000) has a separate Start check. The game sets it by $30000 with d0 = scene number ($32F96).
+Test (work/skip-test.py on standalone.c): Word RAM byte $3FF38 |= $10 + button A for 20 frames.
+  New Game opening: skipped at frame 3000 and at 5000 -> next movie (#01 Hiro + Ruby) starts by itself;
+  #01 skipped at 4200 -> rope scene on the map, jewel, cave, walking. No stop, no wrong pictures (snapshots each 250).
+Length: New Game opening + #01 = about 23,500 frames (~6.5 min) unskipped (old look1 cave frame 25,8xx).
+  Boot opening adds ~10,000 frames (~3 min), already skippable with Start.
+Headless speed in movies ~125-130 frames/s in the VM, so plain fast-forward (~2x) would be a poor skip.
+NOT tested: mid-game movies, movies followed by a boss, the endings, sound right after a skip, save state after a skip.
+If built: set the bit only while the player runs and only for the skip, clear after; ask with the game paused.
+
+## Dec 30 2026: STOP when a random battle began (bugs-1230-1202), sub=010E44 again (first seen Dec 6): CAUSE FOUND, FIXED in code
+Dump: $49000 (CMB02.DAT, battle file, LBA 64385) had its first 2 sectors = music sectors 99410, 99411 -> bad pointer $94A0 -> address error.
+Cause (original game): the file loader Sub $6A0E ($6AEE) compares only the FRAME (0-74) of a sector's address. Map music is streamed;
+  up to 5 music sectors wait in the CD buffer when a battle begins and are offered to the loader first (61 of 97 test battles).
+  Normally the frame differs -> the game reads again. 64385 and 99410 both have frame 35 -> accepted. Luck about 1 in 75 of those.
+  NOT the Fast disc feature: also happened in 41 unforced test battles at the original disc speed (LUNAR_FAST_DISC=0).
+Fix: lunar_mods.c disc_guard(), called through a new engine hook (patches/segacdrecomp-sectorguard.patch, segacd.c, 4 lines).
+  Same frame but another address -> frame made invalid ($7F) -> the game's own retry reads the right sector. LUNAR_DISC_GUARD=0 = off.
+  Log: "[LUNAR-DISC] leftover sector N refused (the game wanted M)" = a stop that did NOT happen.
+Tests (robot, forest next to state 1, music moved by 2 sectors to hit the bad number): without the fix 2 stops in 6 battles, 3780 wrong
+  bytes, same as the dump; with it 0 in 13, and 0 in 103 more battles (both disc speeds, 1 natural refusal). A rescued battle looks normal.
+  Boot + New Game movie: fine. Tools: work/tests-stop1230/. Backups: work/before-stop1230/ (program, states, sources).
+  Not covered: the game's other loader (background reads, $6166/$623A) checks no address at all; never seen going wrong.

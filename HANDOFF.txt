@@ -314,3 +314,7 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   Backups work/before-wideglitch/ (program and states too). Judge: Battle speed 4x, in a battle load a state from a map: wide at once. End of notes.txt.
 
 ## Dec 30 2026 (03:50): narrow picture fix played, committed (dc8ce0f). v0.2.2 prepared; the user got the commands (build, commit, push, AppImage, gh release).
+
+## Dec 30 2026: random battle stop (sub=010E44): FIXED in code (lunar_mods.c + engine patch sectorguard), NOT built by the user, NOT COMMITTED
+  Backups work/before-stop1230/. Judge: play on; no more stop at a battle start. Log line "[LUNAR-DISC] leftover sector ... refused" = it helped.
+  Next: movie skip (~/Projects/Lunar Skip Movies.txt) when she has states before movies.

@@ -1,0 +1,21 @@
+diff --git a/runner/cd/segacd.c b/runner/cd/segacd.c
+--- a/runner/cd/segacd.c
++++ b/runner/cd/segacd.c
+@@ -53,6 +53,9 @@
+ int segacd_sub_runnable(const SegaCD *s) { return (s->main_control & 3) == 1; }
+ 
+ typedef struct {SegaCD *cd;const SegaCDIO *io;} SectorDelivery;
++/* LunarRecomp sector guard: called before the CDC control register that can start a transfer is
++ * written, so the game's own check can be helped (patches/segacdrecomp-sectorguard.patch). NULL = off. */
++void (*segacd_cdc_transfer_guard)(SegaCD *);
+ static void deliver_sector(void *user,int32_t lba)
+ {
+     SectorDelivery *delivery=user;SegaCD *s=delivery->cd;const SegaCDIO *io=delivery->io;
+@@ -509,6 +512,7 @@
+     }
+     if(cpu==SEGACD_SUB && (r==6 || r==7)) {
+         if(r==7) {
++            if(segacd_cdc_transfer_guard && s->cdc.ar==6)segacd_cdc_transfer_guard(s);
+             if(s->cdc.ar==6 && (s->cdc.ifctrl&2u) && s->cdc_destination>=4 && !s->cdc.transfer_active &&
+                segacd_dma_begin(s,&s->dma)!=SEGACD_DMA_OK)return SEGACD_UNMAPPED;
+             segacd_cdc_write(&s->cdc,v);

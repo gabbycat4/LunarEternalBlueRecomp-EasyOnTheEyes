@@ -31,8 +31,10 @@ static unsigned s_frame;
 static int s_dash_on = 1, s_dashing;             /* world map dash, below */
 static unsigned long long s_dash_frames, s_dash_starts;
 
+static void disc_guard_install(void);           /* end of this file */
 void lunar_mods_init(void)
 {
+    disc_guard_install();
     for (int i = 0; i < NSLOT; ++i) s_last[i] = -1;
     fprintf(stderr, "[LUNAR-MODS] random battles: %s\n", s_level == 0 ? "Normal" : s_level == 1 ? "Half" : s_level == 2 ? "Quarter" : "Eighth");
 }
@@ -85,8 +87,10 @@ void lunar_mods_frame(uint8_t *word, unsigned word_bytes, int in_battle)
 }
 static unsigned long long s_busy_frames;
 static unsigned long long s_statue_found;
+static unsigned long long s_disc_stale;
 void lunar_mods_report(void)
 {
+    if (s_disc_stale) fprintf(stderr, "[LUNAR-DISC] leftover sectors refused: %llu\n", s_disc_stale);
     if (s_statue_found) fprintf(stderr, "[LUNAR-MODS] healing statues: event found in %llu maps\n", s_statue_found);
     if (s_busy_frames) fprintf(stderr, "[LUNAR-MODS] busy areas: Sub CPU faster in %llu walking frames\n", s_busy_frames);
     if (s_dash_starts)
@@ -247,4 +251,37 @@ void lunar_mods_statue_frame(uint8_t *prg, unsigned prg_bytes, const uint8_t *wo
             p[st_word[i]] = (uint8_t)(c >> 8); p[st_word[i] + 1] = (uint8_t)c;
         }
     }
+}
+
+/* LEFTOVER DISC SECTORS (Dec 30, bugs-1230-1202: stop at Sub $10E44 when a random battle began).
+ * The map music is streamed from the disc. When a battle starts, up to 5 music sectors can still wait in
+ * the CD buffer, and the game's file loader (Sub $6A0E) is offered them first. It compares only the FRAME
+ * number of the sector's address (0-74), not minute and second. Normally that differs and it reads again;
+ * 1 time in 75 it is equal by luck, and music becomes the first sectors of the battle file. A mistake in
+ * the original game: it also happens at the original disc speed.
+ * Here: only when the frame number is the wanted one but the whole address is not, the frame number is made
+ * invalid ($7F), so the game's own check says no and its own retry reads the right sector. */
+extern void (*segacd_cdc_transfer_guard)(SegaCD *);
+static void disc_guard(SegaCD *s)
+{
+    static const uint8_t code[10] = {0x10, 0x2A, 0x00, 0x16, 0xB0, 0x2A, 0x00, 0x10, 0x66, 0x98};  /* the loader's check */
+    const uint8_t *p = s->prg;
+    if (!(s->cdc.ifctrl & 2u) || s->cdc.transfer_active || (s->cdc.dbc & 0xFFFu) + 1u != 2052u) return;
+    if (!(p[0x618C] | p[0x618D] | p[0x618E] | p[0x618F])) return;            /* the loader has nothing left to read */
+    if (p[0xEE18] || (p[0xEE19] && p[0xEE19] != 4)) return;                  /* the music is reading, not the loader */
+    if (memcmp(p + 0x6AEE, code, sizeof code)) return;
+    uint8_t *r = s->cdc.ram;
+    unsigned at = s->cdc.dac & 16383u, m = r[at], sec = r[(at + 1) & 16383u], f = r[(at + 2) & 16383u];
+    if (f != p[0x6190]) return;                                              /* the game refuses it by itself */
+    unsigned long lba = ((m >> 4) * 10u + (m & 15u)) * 4500ul + ((sec >> 4) * 10u + (sec & 15u)) * 75ul + (f >> 4) * 10u + (f & 15u);
+    unsigned long want = ((unsigned long)p[0x6184] << 24 | p[0x6185] << 16 | p[0x6186] << 8 | p[0x6187]) + 150ul;
+    if (lba == want) return;
+    r[(at + 2) & 16383u] = 0x7F;
+    if (++s_disc_stale <= 20)
+        fprintf(stderr, "[LUNAR-DISC] leftover sector %lu refused (the game wanted %lu)\n", lba - 150ul, want - 150ul);
+}
+static void disc_guard_install(void)
+{
+    const char *e = getenv("LUNAR_DISC_GUARD");                               /* 0 = the original mistake (tests) */
+    if (!e || *e != '0') segacd_cdc_transfer_guard = disc_guard;
 }
