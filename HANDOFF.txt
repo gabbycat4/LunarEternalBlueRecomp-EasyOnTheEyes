@@ -318,3 +318,6 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
 ## Dec 30 2026: random battle stop (sub=010E44): FIXED in code (lunar_mods.c + engine patch sectorguard), NOT built by the user, NOT COMMITTED
   Backups work/before-stop1230/. Judge: play on; no more stop at a battle start. Log line "[LUNAR-DISC] leftover sector ... refused" = it helped.
   Next: movie skip (~/Projects/Lunar Skip Movies.txt) when she has states before movies.
+  Disc guard: built, played, committed 57d97ef, pushed.
+## Dec 30 2026: Vane item shop starts narrow: FIXED in code (lunar_wide.c/.h, lunar_video.c), NOT built by the user, NOT COMMITTED
+  Backups work/before-vane/. Judge: state 3, out of the door and in again: wide at once. notes.txt, end.

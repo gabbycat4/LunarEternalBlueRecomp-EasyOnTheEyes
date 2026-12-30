@@ -937,3 +937,13 @@ Tests (robot, forest next to state 1, music moved by 2 sectors to hit the bad nu
   bytes, same as the dump; with it 0 in 13, and 0 in 103 more battles (both disc speeds, 1 natural refusal). A rescued battle looks normal.
   Boot + New Game movie: fine. Tools: work/tests-stop1230/. Backups: work/before-stop1230/ (program, states, sources).
   Not covered: the game's other loader (background reads, $6166/$623A) checks no address at all; never seen going wrong.
+
+bugs-1230-1619 (first run with the disc guard): "leftover sectors refused: 1" = one stop at a battle start that did not happen. Pushed (0b44f5d).
+
+## Dec 30 2026: the item shop in Vane opens narrow, then snaps wide (VaneWidescreenerrorshop.mp4, state 3; 479 frames in her log)
+Cause: room 512 x 480 px, but on entering the game's camera is at y = 304: 48 px of the picture lie BELOW the map. lunar_wide.c
+  refused every place past the bottom (left open on Dec 28). The game reads on in a straight line: empty blocks there, 0 of 1,792 tiles wrong.
+FIX: lunar_wide.c accepts up to 112 px past the bottom, still only when every tile is right; LunarWideFrame.bot, used in lunar_video.c.
+TESTED (robot: out of the shop and in again): sides in all lit pictures after the door, before: none until he had walked up. Real window
+  (virtual 240 Hz screen): wide from the first picture. States 1, 4, 5, 6, 8, 9 + the ice cave before the boss: same as before.
+  Past the TOP of a map: still refused, never seen. NOT TESTED: her PC, her eyes. Backups work/before-vane/.

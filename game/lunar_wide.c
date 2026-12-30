@@ -22,17 +22,21 @@ static int map_size(const uint8_t *word, int *w, int *h)         /* in blocks */
 
 /* Place of the picture in the map = scroll + offset. The offset (where the game started to
  * fill the 64 x 32 tile strip) stays the same for as long as a map is shown. lo..hi (px) = what counts
- * as map from left to right: 0..width, more when the game's own picture went past an end. */
-static struct { int known, w, h, ox, oy, lo, hi; } s_at;
+ * as map from left to right: 0..width, more when the game's own picture went past an end.
+ * bot (px) = the same downwards: 0..height, more when the picture went past the bottom. */
+static struct { int known, w, h, ox, oy, lo, hi, bot; } s_at;
 
 /* PAST THE END (Dec 28, the ice cave before the boss, bugs-1228-0038): a 512 px wide room, and the game puts
  * its camera at 288, so 32 px of its picture lie beyond the map. It reads the blocks in one straight line, so
- * the end of a row runs on into the next one: that is what it shows there (all 1,792 tiles checked). */
-static uint16_t tile_at(const uint8_t *word, int plane, int tx, int ty, int lo, int hi, int *inside)
+ * the end of a row runs on into the next one: that is what it shows there (all 1,792 tiles checked).
+ * PAST THE BOTTOM (Dec 30, the item shop in Vane): a 480 px high room, camera at 304 when you come in, so 48 px of
+ * the picture lie below the map. The same straight line: the memory after the last row (empty blocks there). */
+static uint16_t tile_at(const uint8_t *word, int plane, int tx, int ty, int lo, int hi, int bot, int *inside)
 {
     const uint8_t *map = word + (plane ? MAP_A : MAP_B);
-    int w = (int)(be16(map) & 0x7FFFu), h = (int)be16(map + 2), at = (ty >> 1) * w + (tx >> 1);
-    if (tx * 8 < lo || ty < 0 || tx * 8 >= hi || ty >= h * 2 || at < 0 || at >= w * h) { *inside = 0; return 0; }
+    int w = (int)(be16(map) & 0x7FFFu), h = (int)be16(map + 2), at = (ty >> 1) * w + (tx >> 1), room = ((plane ? MAP_B - MAP_A : BLOCKS - MAP_B) - 4) / 2;
+    if (tx * 8 < lo || ty < 0 || tx * 8 >= hi || ty * 8 >= bot || at < 0 ||
+        (at >= w * h && (ty < h * 2 || at >= room))) { *inside = 0; return 0; }
     *inside = 1;
     unsigned b = be16(map + 4 + at * 2);
     int cx = tx & 1, cy = ty & 1;
@@ -44,8 +48,9 @@ static uint16_t tile_at(const uint8_t *word, int plane, int tx, int ty, int lo, 
 
 uint16_t lunar_wide_tile(const uint8_t *word, int plane, int tx, int ty, int *inside)
 {
-    int w = (int)(be16(word + MAP_B) & 0x7FFFu), more = s_at.known && s_at.w == w && s_at.h == (int)be16(word + MAP_B + 2);
-    return tile_at(word, plane, tx, ty, more ? s_at.lo : 0, more ? s_at.hi : (int)(be16(word + (plane ? MAP_A : MAP_B)) & 0x7FFFu) * 16, inside);
+    int w = (int)(be16(word + MAP_B) & 0x7FFFu), h = (int)be16(word + (plane ? MAP_A : MAP_B) + 2), more = s_at.known && s_at.w == w && s_at.h == (int)be16(word + MAP_B + 2);
+    return tile_at(word, plane, tx, ty, more ? s_at.lo : 0, more ? s_at.hi : (int)(be16(word + (plane ? MAP_A : MAP_B)) & 0x7FFFu) * 16,
+                   more ? s_at.bot : h * 16, inside);
 }
 static uint64_t s_battle;                      /* the proven battle background, 0 = none */
 void lunar_wide_forget(void) { s_at.known = 0; s_battle = 0; }
@@ -61,7 +66,7 @@ static void compare(const GVDP *v, const uint8_t *word, int W, int H, int sx, in
         uint32_t at = (uint32_t)(((sy / 8 + r) & 31) * 64 + ((sx / 8 + c) & 63)) * 2u;
         int in, bad = 0;
         for (int p = 0; p < 2; ++p) {
-            unsigned want = tile_at(word, p, tx0 + c, ty0 + r, -W, o->map_w + W, &in);
+            unsigned want = tile_at(word, p, tx0 + c, ty0 + r, -W, o->map_w + W, o->map_h + H, &in);
             if (!in || want != be16(&v->vram[(base[p] + at) & 0xFFFFu])) { bad = 1; if (p) ++o->bad_a; else ++o->bad_b; }
         }
         if (bad) {
@@ -100,7 +105,7 @@ LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t
     memset(o, 0, sizeof *o);
     o->cam_x = (int16_t)be16(prg + CAM_X); o->cam_y = (int16_t)be16(prg + CAM_Y);
     if (W != 256 || H != 224 || (v->reg[11] & 7u) || (v->reg[16] & 0x33u) != 0x01u || !map_size(word, &bw, &bh)) return o->state;
-    o->map_w = o->hi = bw * 16; o->map_h = bh * 16;
+    o->map_w = o->hi = bw * 16; o->map_h = o->bot = bh * 16;
     uint32_t hs = ((uint32_t)v->reg[13] & 0x3Fu) << 10;
     int bx = mod(-(int)be16(&v->vram[(hs + 2) & 0xFFFFu]), 512), by = mod(v->vsram[1], 256);
     int ax = mod(-(int)be16(&v->vram[hs & 0xFFFFu]), 512), ay = mod(v->vsram[0], 256);
@@ -120,7 +125,7 @@ LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t
             mx = o->cam_x - mod(o->cam_x - bx, 8) + ((k - 1) & 1 ? 8 : 0);
             my = o->cam_y - mod(o->cam_y - by, 8) + ((k - 1) & 2 ? 8 : 0);
         }
-        if (mx < -W / 2 || my < 0 || mx + W > o->map_w + W / 2 || my + H > o->map_h) continue;
+        if (mx < -W / 2 || my < 0 || mx + W > o->map_w + W / 2 || my + H > o->map_h + H / 2) continue;
         compare(v, word, W, H, bx, by, mx, my, &t);
         t.x = mx; t.y = my; t.relearned = k != 0;
         int bad = t.bad_a + t.bad_b;
@@ -132,13 +137,14 @@ LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t
     *o = b;
     o->state = !best ? LUNAR_WIDE_EXACT : !o->ring_bad ? LUNAR_WIDE_COVERED : LUNAR_WIDE_DIFFERENT;
     if (o->state == LUNAR_WIDE_EXACT) {
-        if (!s_at.known || o->relearned || s_at.w != bw || s_at.h != bh) { s_at.lo = 0; s_at.hi = o->map_w; }
+        if (!s_at.known || o->relearned || s_at.w != bw || s_at.h != bh) { s_at.lo = 0; s_at.hi = o->map_w; s_at.bot = o->map_h; }
         s_at.known = 1; s_at.w = bw; s_at.h = bh; s_at.ox = mod(o->x - bx, 512); s_at.oy = mod(o->y - by, 256);
         /* + 16 px: the steady camera trails, so a little more of it can show */
         if (o->x < 0 && s_at.lo > (o->x & ~7) - 16) s_at.lo = (o->x & ~7) - 16;
         if (o->x + W > o->map_w && s_at.hi < ((o->x + W + 7) & ~7) + 16) s_at.hi = ((o->x + W + 7) & ~7) + 16;
+        if (o->y + H > o->map_h && s_at.bot < ((o->y + H + 7) & ~7) + 16) s_at.bot = ((o->y + H + 7) & ~7) + 16;
     } else if (o->relearned) o->state = LUNAR_WIDE_DIFFERENT;    /* a new place counts only when exact */
-    if (o->state >= LUNAR_WIDE_COVERED) { o->lo = s_at.lo; o->hi = s_at.hi; }
+    if (o->state >= LUNAR_WIDE_COVERED) { o->lo = s_at.lo; o->hi = s_at.hi; o->bot = s_at.bot; }
     return o->state;
 }
 

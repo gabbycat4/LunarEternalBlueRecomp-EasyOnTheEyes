@@ -875,7 +875,7 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
         uint32_t back = argb(pal, v->reg[7] & 63u);
         int full[4] = {1, 0, 0, 0};
         for (int j = 0; j < h; ++j) for (int i = 0; i < n; ++i) {
-            int k = j * SW + i, X = x + i, in = X >= w.lo && X < w.hi && y + j >= 0 && y + j < w.map_h;
+            int k = j * SW + i, X = x + i, in = X >= w.lo && X < w.hi && y + j >= 0 && y + j < w.bot;
             unsigned a = px[1][k], b = px[0][k];
             uint32_t cb = (b & 64u) ? argb(pal, b) : in ? back : 0xFF000000u, ca = (a & 64u) ? argb(pal, a) : 0;   /* beyond the map: black */
             B0[k] = cb; B2[k] = (b & 0xC0u) == 0xC0u ? cb : 0;
@@ -893,7 +893,7 @@ static void build_sides(const VVFrame *f, const uint32_t *pal)
         int y0 = e ? H : -VM;
         if (!s_keep.now) for (int p = 0; p < 2; ++p) lunar_wide_pixels(v, s_mach->devices.word, p, w.x, w.y + y0, f->width, VM, row[p], VV_W);
         for (int j = 0; j < VM; ++j) for (int x = 0; x < f->width; ++x) {
-            int l = (y0 + j + VM) * LW + x + VM, in = w.y + y0 + j >= 0 && w.y + y0 + j < w.map_h;
+            int l = (y0 + j + VM) * LW + x + VM, in = w.y + y0 + j >= 0 && w.y + y0 + j < w.bot;
             unsigned a = row[1][j * VV_W + x], b = row[0][j * VV_W + x];
             uint32_t cb = (b & 64u) ? argb(pal, b) : in ? argb(pal, v->reg[7] & 63u) : 0xFF000000u, ca = (a & 64u) ? argb(pal, a) : 0;
             s_B0[l] = cb; s_B2[l] = (b & 0xC0u) == 0xC0u ? cb : 0;
