@@ -92,7 +92,7 @@ Settings, in-game saves, save states and a log are kept in the folder `userdata`
 
 ### How far has it been played?
 
-**From a new game up to the Meribian Sewers on the way to Pentagulia, roughly 40 - 45% compolete**, on a 240 Hz monitor, with parts of it on a plasma TV, and many battles at every speed. **Everything after that is untested.** I'm still playing, and this page will move along with me.
+**From a new game up to the Meribian Sewers on the way to Pentagulia, roughly 40 - 45% complete.**, on a 240 Hz monitor, with parts of it on a plasma TV, and many battles at every speed. **Everything after that is untested.** I'm still playing, and this page will move along with me.
 
 That matters more here than in an emulator. The game's code was translated ahead of time, and the port never guesses: if it reaches a piece of code that wasn't translated, it **stops with a message**. So save often. If it happens to you, please open an Issue with the last lines of `userdata/logs/Lunar.log`, and keep your save. That is how the missing piece gets added.
 
