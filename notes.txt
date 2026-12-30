@@ -889,3 +889,18 @@ TESTED (VM, state 4, walk to the statue, A): On: 0 colour changes in the whole h
   Not changed: white flashes of magic and story scenes (other scripts).
   Test program: work/statue-test.patch (LT_CRAM, LT_RAM, LT_HURT on top of bugs1-test.patch). Way to the statue: LT_PAD=10:10:2,20:38:4,58:40:2,110:8:40
 bugs-1228-0437: played with v0.2.1, 202,543 frames: no stop, SIDES GONE 0, 0 audio underflows.
+
+CALM HEALING STATUES: built and played by gabbycat4 ("It worked great"), committed c0f402f.
+bugs-1228-1229: up to the Meribia sewers, 467,550 frames (52 different maps with a statue event): no stop, 0 audio underflows, 153 missed refreshes in 635,000 pictures.
+  She saw no bugs. In the log only: SIDES GONE 3 in 140,370 map frames and 3 in 313,819 battle frames, 74 frames "map in memory but not in the picture"
+  (places not known), 73 late moments, the longest 30 ms.
+
+## Dec 30 2026: NARROW PICTURE AFTER LOADING A STATE (LunarEternalBluefullscreenglitch.mp4, bugs-1230-0227)
+CAUSE: a state loaded IN THE MIDDLE of a battle at Battle speed 2x or more. The load ended the fast-forward (ff_in = 0) but did not tell
+  lunar_video.c, so it went on building no layers: black sides on the map, 60 pictures a second, no soft camera. It came back only when the next battle ended
+  (set_fast(0)). In her log: "battle fast-forward on", then "State 3 loaded" without an "off" between them, 03:06:03; next battle 03:07:02.
+  In the game since save states and battle speed came together; widescreen only made it easy to see.
+FIX: standalone.c, at a load: lunar_video_set_fast(0). A state from inside a battle switches it on again by itself.
+TESTED (VM window, a pretended 240 Hz screen, her undo state = that very battle, then load state 4 = Taben's Peak): old: sides in 0 frames, picture narrow;
+  new: sides in 1,082 frames, picture wide. Pictures: work/measure/wideglitch/test2.png. NOT TESTED: her PC.
+FOR TESTS IN A VIRTUAL SCREEN: LUNAR_DISPLAY_RATE=240 LUNAR_VSYNC_LOCK=0, or there are never layers or sides on a map (below 70 Hz), and a good build looks broken.

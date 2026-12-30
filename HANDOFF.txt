@@ -307,3 +307,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   F1 > Easy on the Eyes > Calm healing statues, default On: no white flash at the healing statues. Details: end of notes.txt.
   Files: game/lunar_mods.c/.h, game/standalone.c, game/presentation.c, game/presentation_ui.h, README.md. Backups work/before-statue/.
   Judge: state 4, walk to the statue, A; then the row Off and once more. Then commit. NEXT: she levels up and plays on.
+
+## Dec 28 2026 (afternoon): CALM HEALING STATUES committed (c0f402f). She played to the Meribia sewers, no bugs. PAUSE; she goes on later.
+
+## Dec 30 2026: narrow picture after loading a state in a fast battle: FIXED in code (game/standalone.c, 1 line), NOT built by the user, NOT COMMITTED
+  Backups work/before-wideglitch/ (program and states too). Judge: Battle speed 4x, in a battle load a state from a map: wide at once. End of notes.txt.

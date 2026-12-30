@@ -487,7 +487,9 @@ int main(int argc,char **argv)
                     lunar_slots_message(r,slot,1,note,sizeof note);
                     segacd_presentation_state_message(presentation,note,0);
                 } else {
-                    if(ff_in){lunar_ff_audio_accumulate(0);ff_in=0;ff_count=0;}   /* end a fast-forward group */
+                    if(ff_in){lunar_ff_audio_accumulate(0);ff_in=0;ff_count=0;lunar_video_set_fast(0);}   /* end a fast-forward group */
+                    /* Dec 30: without set_fast(0) a load in the middle of a 4x battle left the map without layers: no sides,
+                     * no 240 Hz, until the next battle ended (LunarEternalBluefullscreenglitch.mp4). */
                     ff_group_done=1;
                     LunarSlotResult r=lunar_slots_load(&machine,slot);
                     lunar_slots_message(r,slot,0,note,sizeof note);
