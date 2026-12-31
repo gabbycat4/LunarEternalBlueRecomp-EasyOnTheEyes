@@ -23,8 +23,9 @@ static int map_size(const uint8_t *word, int *w, int *h)         /* in blocks */
 /* Place of the picture in the map = scroll + offset. The offset (where the game started to
  * fill the 64 x 32 tile strip) stays the same for as long as a map is shown. lo..hi (px) = what counts
  * as map from left to right: 0..width, more when the game's own picture went past an end.
- * bot (px) = the same downwards: 0..height, more when the picture went past the bottom. */
-static struct { int known, w, h, ox, oy, lo, hi, bot; } s_at;
+ * bot (px) = the same downwards: 0..height, more when the picture went past the bottom.
+ * open = the ground goes on past the left and right end (see open_end). */
+static struct { int known, w, h, ox, oy, lo, hi, bot, open; } s_at;
 
 /* PAST THE END (Dec 28, the ice cave before the boss, bugs-1228-0038): a 512 px wide room, and the game puts
  * its camera at 288, so 32 px of its picture lie beyond the map. It reads the blocks in one straight line, so
@@ -46,9 +47,26 @@ static uint16_t tile_at(const uint8_t *word, int plane, int tx, int ty, int lo, 
     return (uint16_t)(t ^ (b & 1u ? 0x0800u : 0u) ^ (b & 2u ? 0x1000u : 0u));
 }
 
+/* NARROW MAPS (Dec 31, the deck of the Destiny, bugs-1231-0157): the whole map is 256 px wide, so nothing is stored
+ * beside the picture. But its two outermost columns are one and the same ground block from top to bottom, in both
+ * planes: that ground is simply repeated. Any other block there (walls, furniture) = nothing is made up, black sides.
+ * Only when both ends are like that: some rooms have it at one end, and one filled side would look odd. */
+static int open_end(const uint8_t *word, int w, int h, int right)
+{
+    for (int p = 0; p < 2; ++p) {
+        const uint8_t *map = word + (p ? MAP_A : MAP_B) + 4;
+        unsigned one = be16(map + (right ? w - 1 : 0) * 2);
+        for (int y = 0; y < h; ++y) for (int c = 0; c < 2; ++c)
+            if (be16(map + (y * w + (right ? w - 1 - c : c)) * 2) != one) return 0;
+    }
+    return 1;
+}
+
 uint16_t lunar_wide_tile(const uint8_t *word, int plane, int tx, int ty, int *inside)
 {
     int w = (int)(be16(word + MAP_B) & 0x7FFFu), h = (int)be16(word + (plane ? MAP_A : MAP_B) + 2), more = s_at.known && s_at.w == w && s_at.h == (int)be16(word + MAP_B + 2);
+    if (more && s_at.open && tx * 8 < s_at.lo) return tile_at(word, plane, tx & 1, ty, 0, w * 16, s_at.bot, inside);
+    if (more && s_at.open && tx * 8 >= s_at.hi) return tile_at(word, plane, (w - 1) * 2 + (tx & 1), ty, 0, w * 16, s_at.bot, inside);
     return tile_at(word, plane, tx, ty, more ? s_at.lo : 0, more ? s_at.hi : (int)(be16(word + (plane ? MAP_A : MAP_B)) & 0x7FFFu) * 16,
                    more ? s_at.bot : h * 16, inside);
 }
@@ -144,7 +162,10 @@ LunarWideState lunar_wide_find(const GVDP *v, const uint8_t *word, const uint8_t
         if (o->x + W > o->map_w && s_at.hi < ((o->x + W + 7) & ~7) + 16) s_at.hi = ((o->x + W + 7) & ~7) + 16;
         if (o->y + H > o->map_h && s_at.bot < ((o->y + H + 7) & ~7) + 16) s_at.bot = ((o->y + H + 7) & ~7) + 16;
     } else if (o->relearned) o->state = LUNAR_WIDE_DIFFERENT;    /* a new place counts only when exact */
-    if (o->state >= LUNAR_WIDE_COVERED) { o->lo = s_at.lo; o->hi = s_at.hi; o->bot = s_at.bot; }
+    if (o->state >= LUNAR_WIDE_COVERED) {
+        s_at.open = o->map_w < W + 2 * LUNAR_WIDE_SIDE && open_end(word, bw, bh, 0) && open_end(word, bw, bh, 1);
+        o->lo = s_at.open ? -2 * W : s_at.lo; o->hi = s_at.open ? o->map_w + 2 * W : s_at.hi; o->bot = s_at.bot;
+    }
     return o->state;
 }
 

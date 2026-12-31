@@ -947,3 +947,17 @@ FIX: lunar_wide.c accepts up to 112 px past the bottom, still only when every ti
 TESTED (robot: out of the shop and in again): sides in all lit pictures after the door, before: none until he had walked up. Real window
   (virtual 240 Hz screen): wide from the first picture. States 1, 4, 5, 6, 8, 9 + the ice cave before the boss: same as before.
   Past the TOP of a map: still refused, never seen. NOT TESTED: her PC, her eyes. Backups work/before-vane/.
+
+## Dec 31 2026: the deck of the Destiny has black sides (FullscreenDestinyship.mp4, bugs-1231-0157 and -0201, state 3 = just before boarding)
+Cause: NOT the same as the Vane shop. The deck's map (M0F.GRP) is only 16 blocks = 256 px wide (x 672 px high): the game stores nothing beside
+  the picture, and the map was found correctly. Beyond a map the sides are black. But the deck's two outermost columns, left and right, are one
+  ground block ($8814) from top to bottom, plane A empty there.
+FIX: lunar_wide.c open_end(): map narrower than the wide view (398 px) AND the two outermost columns at BOTH ends one single block, in both planes
+  = that ground is repeated sideways. Everything else as before: small rooms with walls / furniture at the edge keep black sides.
+OTHER PLACES: the map files hold more small rooms like that (among others in M02, M0B, M10, M12, M15, M16, M1D, M1F, M20, M27, M30, M41, M46). Their
+  edge block is then repeated too (black stays black). NOT looked at: whether it looks right in each of them. Watch for it.
+TESTED (VM, state 3, headless): boarding, whole deck, talk to Leo, movie (black sides as chosen), the fight with Leo (won), talk with text
+  boxes, back on the world map, 9,000 frames: no black px at the sides of the lit deck (before: all of them), no stop.
+  States 1, 2, 4, 5, 6, 8, 9 walking: 76 of 76 pictures each the same as before. NOT TESTED: her PC, the window, her eyes.
+  SIDES GONE 1 when the Leo movie starts: 1 frame when the screen goes from the map to the black movie screen; harmless.
+Backups work/before-destiny/ (program, states, save, sources).

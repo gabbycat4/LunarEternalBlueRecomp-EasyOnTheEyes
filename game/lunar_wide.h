@@ -17,7 +17,7 @@ typedef enum {
 typedef struct {
     LunarWideState state;
     int map_w, map_h;                         /* map size in px */
-    int lo, hi;                               /* px from left to right that count as map: 0, map_w, or more past an end */
+    int lo, hi;                               /* px from left to right that count as map: 0, map_w, or more past an end (also: ground that goes on) */
     int bot;                                  /* the same downwards: map_h, or more past the bottom */
     int x, y;                                 /* map px at the picture's top left */
     int cam_x, cam_y;                         /* the game's camera in Sub RAM (may be a frame ahead) */

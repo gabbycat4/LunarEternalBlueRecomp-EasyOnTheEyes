@@ -321,3 +321,8 @@ Then: plasma TV mode (AppImage via tools/release/make_appimage.sh, Warpinator, l
   Disc guard: built, played, committed 57d97ef, pushed.
 ## Dec 30 2026: Vane item shop starts narrow: FIXED in code (lunar_wide.c/.h, lunar_video.c), NOT built by the user, NOT COMMITTED
   Backups work/before-vane/. Judge: state 3, out of the door and in again: wide at once. notes.txt, end.
+
+## Dec 31 2026: deck of the Destiny had black sides: FIXED in code (game/lunar_wide.c/.h), NOT built by the user, NOT COMMITTED
+  Backups work/before-destiny/. Judge: state 3, step left onto the ship: sand on both sides. notes.txt, end.
+  Vane shop fix is committed (6f70a66). NEXT: she plays on, then v0.2.3 (disc guard, Vane shop, Destiny): version in CMakeLists.txt and
+  launcher.py, release/v0.2.3.md, README (played up to), AppImage, gh release.
